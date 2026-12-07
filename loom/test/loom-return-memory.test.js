@@ -198,7 +198,9 @@ describe("the wiring (source structure)", () => {
     const mobileApp = rd("../gallery/src/components/AppMobile.jsx");
     // gated on the return trip: the phone has no URL sync of its own and keeps none
     assert.match(mobileApp, /const \[loomReturn\] = useState\(\(\) =>[\s\S]{0,80}cameFromLoom\(document\.referrer, window\.location\.origin\)/);
-    assert.match(mobileApp, /useLibrary\(\{ initialPage: /);
+    // the page, sort and page size come from the address ONLY on the return trip (2026-12-07:
+    // sort and page size joined the page, or the trip back landed on page N of Newest)
+    assert.match(mobileApp, /useLibrary\(loomReturn \? \{\s*initialPage: readPage\(window\.location\.search\),\s*initialSort: readSort\(window\.location\.search\),\s*initialPerPage: readPerPage\(window\.location\.search\),\s*\} : \{ initialPage: 1 \}\)/);
     assert.match(mobileApp, /useState\(loomReturn \? readImage\(window\.location\.search\) : null\)/);
     // ...and the scroller it restores into is the phone's own, not the window
     const blk = mobileApp.slice(mobileApp.indexOf("const loomReturnY = useRef("));

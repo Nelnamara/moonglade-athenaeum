@@ -114,14 +114,15 @@ export function pruneSelected(setSelected, items) {
    calls it. load(p, replace, size): `size` names this one request's page size. An
    append (replace false) keeps only the pictures not already loaded, so a page that
    overlaps the end of the list adds just its new tail. */
-export default function useLibrary({ initialPage = 1, group = "" } = {}) {
-  // filters
+export default function useLibrary({ initialPage = 1, initialSort = "", initialPerPage = 0, group = "" } = {}) {
+  // filters. initialSort / initialPerPage: what the address carried at boot (?sort=,
+  // ?per_page=, gen/urlState.js), so a reload lands on the same pictures; absent, the defaults.
   const [media, setMedia] = useState("");
   const [shelf, setShelf] = useState("");
-  const [perPage, setPerPage] = useState(100);
+  const [perPage, setPerPage] = useState(() => initialPerPage || 100);
   const [query, setQuery] = useState("");
   const [applied, setApplied] = useState("");
-  const [adv, setAdv] = useState(ADV_DEFAULTS);
+  const [adv, setAdv] = useState(() => (initialSort ? { ...ADV_DEFAULTS, sort: initialSort } : ADV_DEFAULTS));
   const [flyOpen, setFlyOpen] = useState(false);
   // data
   const [items, setItems] = useState([]);

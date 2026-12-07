@@ -54,7 +54,7 @@ import { ADV_DEFAULTS } from "./hooks/useLibrary.js";
 import { storageFilterPatch } from "./curation/storageCore.js";
 import useSimilar from "./hooks/useSimilar.js";
 import { invalidate } from "./hooks/swrCache.js";
-import { buildUrl, readPage, readImage, readSeries } from "./gen/urlState.js";
+import { buildUrl, readPage, readImage, readSeries, readSort, readPerPage } from "./gen/urlState.js";
 import { cameFromLoom, readLibraryReturn } from "./lib/loomCrossing.js";
 import { isPrivacyBlurOn, setPrivacyBlurOn } from "./lib/privacyBlur.js";
 import { landingAfterViewer, landInScroller, viewportOfScroller } from "./lib/viewerLanding.js";
@@ -143,6 +143,9 @@ export default function App({ boot }) {
   // ?page=N on first load (#31, "Where the Refit Broke" #7): the classic addressed
   // pages in the URL; the refit hardcoded page 1. Read once, handed to the hook.
   const [initialPage] = useState(() => readPage(window.location.search));
+  // ?sort= and ?per_page= the same way (2026-12-07): a reload or a typed ?page= keeps them.
+  const [initialSort] = useState(() => readSort(window.location.search));
+  const [initialPerPage] = useState(() => readPerPage(window.location.search));
   /* ---- session stacking (#34 direction B): the "Stack sessions" toggle. When
      on, /api/library folds every task into ONE cover card (a multi-task
      dial-in series, or a lone batch's siblings). Persisted like `layout`
@@ -159,7 +162,7 @@ export default function App({ boot }) {
   /* The library state, kept whole as `lib` AND spread for this file's own use. The whole
      object is what surfaces built ON the library take (LibraryBar); the spread is what the
      shell reads directly. One source, two views of it -- not two copies. */
-  const lib = useLibrary({ initialPage, group });
+  const lib = useLibrary({ initialPage, initialSort, initialPerPage, group });
   const {
     // filters
     media, shelf, perPage, query, applied, adv, setAdv,
@@ -573,6 +576,11 @@ export default function App({ boot }) {
       // catch up to it.
       navRef.current.want = p;
       if (p !== pageRef.current) userLoadRef.current(p, true);
+      // Back/Forward steps PAGES, never sorts: an entry written before a sort or page-size
+      // change still names the old one, so the address is put back to what the grid is
+      // actually showing rather than left claiming a sort it isn't. (Like every other
+      // filter, which never rode the address at all.)
+      setUrl(viewPrefsRef.current, true);
     };
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
@@ -588,6 +596,14 @@ export default function App({ boot }) {
     if (loading || total == null) return;
     setUrl({ page }, true);
   }, [page, loading, total, setUrl]);
+  /* Sort and page size ride the address the same way (2026-12-07): replaceState, because
+     changing them is not a navigation (Back still steps pages, as it always has), and the
+     mount's own values came FROM the address, so the first run writes nothing. */
+  const viewPrefsRef = useRef({ sort: adv.sort, per_page: perPage });
+  viewPrefsRef.current = { sort: adv.sort, per_page: perPage };
+  useEffect(() => {
+    setUrl({ sort: adv.sort, per_page: perPage }, true);
+  }, [adv.sort, perPage, setUrl]);
   /* A user page change is a real navigation: pushState, then load -- through userLoad, so
      the intent is on the record before the request even leaves and a completion landing
      mid-flight cannot mistake the page he is leaving for the page he is on. */

@@ -35,9 +35,9 @@ describe("(a) group=series rides the query ONLY when the toggle is on (useLibrar
     // to the hook -- the exact shape `layout` uses (mg_gallery_layout).
     assert.ok(app.includes('localStorage.getItem("mg_gallery_group") === "series"'));
     assert.ok(app.includes('localStorage.setItem("mg_gallery_group", v)'));
-    assert.ok(app.includes("useLibrary({ initialPage, group })"));
+    assert.ok(app.includes("useLibrary({ initialPage, initialSort, initialPerPage, group })"));
     // the hook's own default is off
-    assert.ok(useLib.includes('export default function useLibrary({ initialPage = 1, group = "" } = {})'));
+    assert.ok(useLib.includes('export default function useLibrary({ initialPage = 1, initialSort = "", initialPerPage = 0, group = "" } = {})'));
   });
   test("load() sends group=series ONLY when on AND no drill-down is active; series always rides", () => {
     // the exact conditional: grouping is suppressed while a series/batch drill-down is

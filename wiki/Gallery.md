@@ -296,6 +296,9 @@ The filter bar:
 - **Sort** — newest/oldest, rating, aesthetic, likes, resolution, or by **Task ID** or **Media ID**
   (either way round; a generation's pictures stay together under Task ID, and imported files,
   which have no PixAI ids, come last). The ID sorts are on the desktop Sort menu.
+  The sort and the page size are part of the page's address, next to the page number, so a
+  reload, a page number typed into the address bar, a bookmark or coming back from The Loom
+  shows the same pictures in the same order. The other filters are not in the address.
 - Per-page selector, thumbnail-size slider, saved filter presets, privacy blur. Saved
   views are stored server-side, so a view saved at the desktop is in the tablet's
   dropdown too. They belong to **your account**, not to the install — if someone else

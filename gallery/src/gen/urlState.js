@@ -34,12 +34,42 @@ export function readSeries(search) {
   return new URLSearchParams(search || "").get("series") || null;
 }
 
+/* ?sort= and ?per_page= (2026-12-07): the view's sort and page size ride the address too,
+   so a reload, a page number typed into the address bar, a bookmark or the Loom's back
+   link lands on the SAME pictures -- before, ?page=3 came back as page 3 of Newest/100.
+   The defaults are omitted, like page 1. "manual" never rides: it is a hand-picked
+   collection's own order, and the collection itself is not in the address, so a reload
+   could only have shown it as something else. Anything malformed reads as the default
+   (the server falls back to its default for a key it does not know). */
+export const DEFAULT_SORT = "newest";
+export const DEFAULT_PER_PAGE = 100;
+export const PER_PAGE_CHOICES = [50, 100, 200];
+
+function cleanSort(v) {
+  const s = String(v || "");
+  return /^[a-z_]{1,24}$/.test(s) && s !== "manual" ? s : DEFAULT_SORT;
+}
+function cleanPerPage(v) {
+  const n = parseInt(v, 10);
+  return PER_PAGE_CHOICES.includes(n) ? n : DEFAULT_PER_PAGE;
+}
+
+export function readSort(search) {
+  return cleanSort(new URLSearchParams(search || "").get("sort"));
+}
+
+export function readPerPage(search) {
+  return cleanPerPage(new URLSearchParams(search || "").get("per_page"));
+}
+
 /* buildUrl(patch, search, pathname) -> "path?query"
 
    Starts from the CURRENT query string and applies ONLY the keys the patch names:
      { page: N }      -> ?page=N; page 1 is the address's default and is OMITTED
      { image: mid }   -> ?image=mid; null/"" drops the param
      { series: sid }  -> ?series=sid; null/"" drops the param (B3's stack modal)
+     { sort: key }    -> ?sort=key; "newest" (and "manual") are OMITTED
+     { per_page: n }  -> ?per_page=n; 100 is OMITTED
    A key the patch doesn't mention is left exactly as it was -- that is the whole
    point: opening/closing Details keeps ?page=, flipping pages keeps ?image=.
    Built from URLSearchParams, never string-concatenated, so encoding and any
@@ -59,6 +89,16 @@ export function buildUrl(patch, search, pathname) {
   if ("series" in patchObj) {
     if (patchObj.series) p.set("series", String(patchObj.series));
     else p.delete("series");
+  }
+  if ("sort" in patchObj) {
+    const s = cleanSort(patchObj.sort);
+    if (s !== DEFAULT_SORT) p.set("sort", s);
+    else p.delete("sort");
+  }
+  if ("per_page" in patchObj) {
+    const n = cleanPerPage(patchObj.per_page);
+    if (n !== DEFAULT_PER_PAGE) p.set("per_page", String(n));
+    else p.delete("per_page");
   }
   const qs = p.toString();
   return (pathname || "/") + (qs ? "?" + qs : "");

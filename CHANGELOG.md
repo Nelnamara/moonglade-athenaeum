@@ -17,6 +17,7 @@ git tags. Full prose notes for tagged versions live on
 ## [Unreleased]
 
 - **Sort the gallery by Task ID or Media ID.** Four new entries on the desktop Sort menu, each way round. Ids compare as numbers; under Task ID a generation's pictures stay together in media-id order; imported files, which have no PixAI ids, come last. (2026-12-07)
+- **The sort and page size survive a reload.** They now ride the page's address beside the page number, so typing a page number into the address bar, reloading, a bookmark or coming back from The Loom no longer drops you onto that page of Newest/100 — different pictures from the ones you left. (2026-12-07)
 
 ## [3.23.0] - 2026-11-22 — Load-Bearing
 

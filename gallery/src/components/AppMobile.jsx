@@ -25,7 +25,7 @@ import { readMarker, writeMarker } from "../lib/phonePrefs.js";
 import { detailAdvParams } from "../lib/detailParams.js";
 import { syncNow } from "../lib/syncNow.js";
 import { VIDEO_NOTE, remixImageInto, remixVideoInto, sendStartFrame } from "../gen/phoneRemix.js";
-import { buildUrl, readPage, readImage } from "../gen/urlState.js";
+import { buildUrl, readPage, readImage, readSort, readPerPage } from "../gen/urlState.js";
 import { cameFromLoom, readLibraryReturn, setLibraryPlace } from "../lib/loomCrossing.js";
 import GalleryMobile from "./GalleryMobile.jsx";
 import ImageDetailsMobile from "./ImageDetailsMobile.jsx";
@@ -553,7 +553,11 @@ export default function AppMobile({ boot }) {
   const sidewaysRef = useRef(sideways);
   sidewaysRef.current = sideways;
   const nudge = useInstallNudge({ landscape: sideways });
-  const lib = useLibrary({ initialPage: loomReturn ? readPage(window.location.search) : 1 });
+  const lib = useLibrary(loomReturn ? {
+    initialPage: readPage(window.location.search),
+    initialSort: readSort(window.location.search),
+    initialPerPage: readPerPage(window.location.search),
+  } : { initialPage: 1 });
   lib.setPageSize(continuous ? continuousPageSize(saver.active, saver.info) : 0);
   /* CURATION (Session N, wave 5): the bulk verbs and the undo toast, the same hook the desktop
      shell uses. It patches the loaded page in place from the server's answer and says how many
@@ -863,10 +867,15 @@ export default function AppMobile({ boot }) {
      rides the snapshot. Re-asked across a few frames because the grid grows as thumbnails
      resolve -- and abandoned the instant the owner's own hands arrive, which is the standing
      rule: the only thing allowed to move his view is him, and here he is the one who asked. */
-  const placeRef = useRef({ page: 1, image: null });
-  useEffect(() => { placeRef.current = { page: lib.page, image: detailsFor }; });
+  // sort / per_page (2026-12-07): without them the return trip landed on page N of Newest,
+  // which is a different set of pictures from the page N you left.
+  const placeRef = useRef({ page: 1, image: null, sort: "", per_page: 0 });
+  useEffect(() => {
+    placeRef.current = { page: lib.page, image: detailsFor, sort: lib.adv.sort, per_page: lib.perPage };
+  });
   useEffect(() => setLibraryPlace(() => ({
-    url: buildUrl({ page: placeRef.current.page, image: placeRef.current.image }, "", "/"),
+    url: buildUrl({ page: placeRef.current.page, image: placeRef.current.image,
+      sort: placeRef.current.sort, per_page: placeRef.current.per_page }, "", "/"),
     scrollY: bodyRef.current ? bodyRef.current.scrollTop : 0,
   })), []);
   const loomReturnY = useRef(

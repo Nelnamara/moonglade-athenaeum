@@ -80,17 +80,56 @@ describe("gen/urlState.js: the ONE URL builder (pure)", () => {
   });
 });
 
+// 2026-12-07, the owner: "The sorts and selection of image count per page no longer persist
+// when you change pages" -- typing ?page=3 into the address bar (a reload) came back as page
+// 3 of Newest/100, because sort and page size lived only in memory.
+describe("gen/urlState.js: ?sort= and ?per_page= ride the address", () => {
+  const { buildUrl, readSort, readPerPage } = urlState;
+
+  test("the defaults are omitted; anything else is written beside ?page=", () => {
+    assert.equal(buildUrl({ sort: "newest", per_page: 100 }, ""), "/");
+    assert.equal(buildUrl({ sort: "task_desc" }, "?page=3"), "/?page=3&sort=task_desc");
+    assert.equal(buildUrl({ per_page: 200 }, "?page=3&sort=oldest"), "/?page=3&sort=oldest&per_page=200");
+    assert.equal(buildUrl({ sort: "newest", per_page: 100 }, "?page=3&sort=oldest&per_page=200"), "/?page=3");
+  });
+  test("a page flip keeps them (the patch names only the page)", () => {
+    assert.equal(buildUrl({ page: 4 }, "?page=3&sort=oldest&per_page=50"), "/?page=4&sort=oldest&per_page=50");
+  });
+  test("manual order never rides: its collection is not in the address", () => {
+    assert.equal(buildUrl({ sort: "manual" }, "?sort=oldest"), "/");
+    assert.equal(readSort("?sort=manual"), "newest");
+  });
+  test("readSort / readPerPage: a clean value, else the default", () => {
+    assert.equal(readSort("?page=2&sort=media_asc"), "media_asc");
+    assert.equal(readSort(""), "newest");
+    assert.equal(readSort("?sort=DROP%20TABLE"), "newest");
+    assert.equal(readPerPage("?per_page=50"), 50);
+    assert.equal(readPerPage("?per_page=200"), 200);
+    assert.equal(readPerPage("?per_page=73"), 100);
+    assert.equal(readPerPage(""), 100);
+  });
+  test("both shells read them at boot, and the desktop writes them back", () => {
+    const app = src("gallery/src/App.jsx");
+    const mobile = src("gallery/src/components/AppMobile.jsx");
+    assert.match(app, /useLibrary\(\{ initialPage, initialSort, initialPerPage, group \}\)/);
+    assert.match(app, /setUrl\(\{ sort: adv\.sort, per_page: perPage \}, true\)/);
+    assert.match(mobile, /initialSort: readSort\(window\.location\.search\)/);
+    assert.match(mobile, /sort: placeRef\.current\.sort, per_page: placeRef\.current\.per_page/);
+  });
+});
+
 describe("A. URL page addressing (App.jsx)", () => {
   const app = src("gallery/src/App.jsx");
   const lib = src("gallery/src/hooks/useLibrary.js");
 
   test("(a) init reads ?page= and the hook's mount load honors it", () => {
-    assert.match(app, /import \{ buildUrl, readPage, readImage, readSeries \} from "\.\/gen\/urlState\.js";/);
+    assert.match(app, /import \{ buildUrl, readPage, readImage, readSeries, readSort, readPerPage \} from "\.\/gen\/urlState\.js";/);
     assert.match(app, /const \[initialPage\] = useState\(\(\) => readPage\(window\.location\.search\)\);/);
-    // #34 direction B: the hook also takes the persisted `group` toggle (default off)
-    assert.match(app, /useLibrary\(\{ initialPage, group \}\)/);
+    // #34 direction B: the hook also takes the persisted `group` toggle (default off);
+    // 2026-12-07: and the address's sort and page size
+    assert.match(app, /useLibrary\(\{ initialPage, initialSort, initialPerPage, group \}\)/);
     // the hook: the mount load takes initialPage; later filter changes still reset to 1
-    assert.match(lib, /export default function useLibrary\(\{ initialPage = 1, group = "" \} = \{\}\)/);
+    assert.match(lib, /export default function useLibrary\(\{ initialPage = 1, initialSort = "", initialPerPage = 0, group = "" \} = \{\}\)/);
     assert.match(lib, /load\(first \? Math\.max\(1, initialPage \| 0\) : 1, true\);/);
     assert.doesNotMatch(lib, /useEffect\(\(\) => \{ load\(1, true\); \}, \[load\]\);/);
   });
