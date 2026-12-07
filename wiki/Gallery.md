@@ -293,7 +293,9 @@ The filter bar:
 - **Source** — All / PixAI history / Generated / Imported / **Deleted on PixAI**.
 - **Collection** — the chip opens the list of your [collections](Collections), hand-picked and
   smart, with Manage.
-- **Sort** — newest/oldest, rating, aesthetic, likes, resolution.
+- **Sort** — newest/oldest, rating, aesthetic, likes, resolution, or by **Task ID** or **Media ID**
+  (either way round; a generation's pictures stay together under Task ID, and imported files,
+  which have no PixAI ids, come last). The ID sorts are on the desktop Sort menu.
 - Per-page selector, thumbnail-size slider, saved filter presets, privacy blur. Saved
   views are stored server-side, so a view saved at the desktop is in the tablet's
   dropdown too. They belong to **your account**, not to the install — if someone else

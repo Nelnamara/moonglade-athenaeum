@@ -16,6 +16,8 @@ git tags. Full prose notes for tagged versions live on
 
 ## [Unreleased]
 
+- **Sort the gallery by Task ID or Media ID.** Four new entries on the desktop Sort menu, each way round. Ids compare as numbers; under Task ID a generation's pictures stay together in media-id order; imported files, which have no PixAI ids, come last. (2026-12-07)
+
 ## [3.23.0] - 2026-11-22 — Load-Bearing
 
 ### Changed

@@ -782,8 +782,27 @@ def _db_is_empty(db_path):
 # auto-seed was a footgun and the on-disk dump was unused (catalog.db is the source of
 # truth). The web CSV *download* (/export-csv) is a separate, live feature and is unchanged.
 
+def _id_order(col, direction):
+    """ORDER BY text for a PixAI id column, compared as a NUMBER without casting it.
+
+    PixAI's ids are all-digit strings (task ids 19 digits, media ids 18 today); compared as
+    text, a shorter id would land among longer ones the moment the lengths ever differ, and a
+    CAST could overflow if they ever grow past 64 bits. Length first, then the text, is the
+    numeric order at any length. Rows whose id is not all digits (an imported file's
+    `local_<hex>` media id, its blank task id) go last in BOTH directions -- they have no place
+    in PixAI's numbering -- ordered among themselves by the text."""
+    c = "COALESCE({}, '')".format(col)
+    return ("({c} <> '' AND {c} NOT GLOB '*[^0-9]*') DESC, LENGTH({c}) {d}, {c} {d}"
+            .format(c=c, d=direction))
+
+
 _SORT_SQL = {
     "oldest":      "created_at ASC",
+    # By id (2026-12-07): a task's own pictures stay together, in media-id order.
+    "task_desc":   _id_order("task_id", "DESC") + ", " + _id_order("media_id", "DESC"),
+    "task_asc":    _id_order("task_id", "ASC") + ", " + _id_order("media_id", "ASC"),
+    "media_desc":  _id_order("media_id", "DESC"),
+    "media_asc":   _id_order("media_id", "ASC"),
     "rating_desc": "CAST(COALESCE(NULLIF(rating,''),'0') AS INTEGER) DESC, created_at DESC",
     "rating_asc":  "CAST(COALESCE(NULLIF(rating,''),'0') AS INTEGER) ASC,  created_at DESC",
     "model":       "LOWER(COALESCE(NULLIF(model_name,''), NULLIF(model_id,''), '')) ASC",

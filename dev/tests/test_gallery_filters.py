@@ -162,6 +162,26 @@ def test_sort_aesthetic_and_likes(tmp_path):
     assert query_catalog(p, sort="likes")[0][0]["media_id"] == "hi"
 
 
+def test_sort_by_task_and_media_id(tmp_path):
+    """Ids compare as numbers (a shorter id is a smaller one, never text order), a task's own
+    pictures stay together in media-id order, and an imported file -- `local_<hex>` media id,
+    blank task id -- goes last in both directions. created_at is deliberately the reverse of
+    id order, so a sort that fell back to the default would fail here."""
+    p = tmp_path / "catalog.db"
+    save_catalog(p, [
+        _row(media_id="900", filename="a.png", task_id="20", created_at="2024-01-05"),
+        _row(media_id="1000", filename="b.png", task_id="100", created_at="2024-01-04"),
+        _row(media_id="950", filename="c.png", task_id="100", created_at="2024-01-03"),
+        _row(media_id="local_ab12", filename="d.png", task_id="", created_at="2024-01-06"),
+        _row(media_id="99", filename="e.png", task_id="9", created_at="2024-01-01"),
+    ])
+    ids = lambda sort: [r["media_id"] for r in query_catalog(p, sort=sort)[0]]
+    assert ids("task_desc") == ["1000", "950", "900", "99", "local_ab12"]
+    assert ids("task_asc") == ["99", "900", "950", "1000", "local_ab12"]
+    assert ids("media_desc") == ["1000", "950", "900", "99", "local_ab12"]
+    assert ids("media_asc") == ["99", "900", "950", "1000", "local_ab12"]
+
+
 # ---- collection_health -----------------------------------------------------
 
 def test_collection_health_counts_and_missing(tmp_path):

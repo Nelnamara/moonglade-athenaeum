@@ -24,6 +24,8 @@ const SORTS = [
   ["aspect", "Aspect (wide→tall)"], ["aes_desc", "Aesthetic score ↓"],
   ["aes_asc", "Aesthetic score ↑"], ["likes", "Most liked"],
   ["width", "Width ↓"], ["height", "Height ↓"],
+  ["task_desc", "Task ID ↓"], ["task_asc", "Task ID ↑"],
+  ["media_desc", "Media ID ↓"], ["media_asc", "Media ID ↑"],
 ];
 
 const SOURCES = [

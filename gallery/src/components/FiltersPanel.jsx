@@ -40,6 +40,7 @@ const SORT_CYCLE = ["newest", "oldest", "rating_desc", "aes_desc", "likes"];
 const SORT_LABELS = {
   newest: "newest", oldest: "oldest", rating_desc: "highest rated",
   aes_desc: "aesthetic ↓", likes: "most liked",
+  task_desc: "task ID ↓", task_asc: "task ID ↑", media_desc: "media ID ↓", media_asc: "media ID ↑",
   manual: "manual order",     // Session P (P6): a hand-picked collection's own order
 };
 const PER_CYCLE = [50, 100, 200];
