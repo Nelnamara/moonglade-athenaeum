@@ -87,8 +87,10 @@ EDIT_CHAT = {"prompts": "make it night", "mediaId": "111", "mediaIds": ["111"],
 
 FIX_BOX = {"x": 1, "y": 2, "width": 30, "height": 40, "tag": "hand"}
 
-# Recorded from today's builders before S3-video-wire (build_shot_video_params, 2026-11-20),
-# byte for byte: the GraphQL video bodies must never move (DESIGN_3.22 2.11, T-F7).
+# Recorded from the builders before S3-video-wire (build_shot_video_params, 2026-11-20). Since
+# 3.24 the video kinds ride the create door, so to_wire applies the known drops (and on a
+# reference video priority and modelId go too, DESIGN_3.24 2.3); the R2V builder itself stops
+# writing priority and modelId.
 I2V_FIXTURE = json.loads(
     '{"channel": "normal", "enablePreview": true, "hidePrompts": false, "i2vPro": '
     '{"audioLanguage": "english", "duration": "5", "generateAudio": false, "mediaId": '
@@ -118,26 +120,37 @@ def _shots():
     return i2v, r2v
 
 
-def test_the_graphql_video_bodies_are_byte_identical_and_to_wire_leaves_them_alone():
+def test_the_video_bodies_after_the_wire_step():
     i2v, r2v = _shots()
-    for built, fixture, kind in ((i2v, I2V_FIXTURE, "video"), (r2v, R2V_FIXTURE, "refvideo")):
-        assert json.dumps(built, sort_keys=True) == json.dumps(fixture, sort_keys=True)
-        wired = gen_params.to_wire(kind, built)
-        assert wired is built, "to_wire touched a GraphQL body"
-        assert json.dumps(wired, sort_keys=True) == json.dumps(fixture, sort_keys=True)
-        assert {"isPrivate", "enablePreview", "hidePrompts"} <= set(wired)   # nothing dropped
+    want_i2v = {k: v for k, v in I2V_FIXTURE.items()
+                if k not in ("isPrivate", "enablePreview", "hidePrompts")}
+    want_r2v = {k: v for k, v in R2V_FIXTURE.items()
+                if k not in ("isPrivate", "enablePreview", "hidePrompts", "priority", "modelId")}
+    assert json.dumps(gen_params.to_wire("video", i2v), sort_keys=True) == \
+        json.dumps(want_i2v, sort_keys=True)
+    assert json.dumps(gen_params.to_wire("refvideo", r2v), sort_keys=True) == \
+        json.dumps(want_r2v, sort_keys=True)
+    # a --params-json P from before 3.24 loses the same keys, by name
+    assert gen_params.to_wire("refvideo", R2V_FIXTURE) == want_r2v
+    assert gen_params.wire_drops("refvideo", R2V_FIXTURE) == [
+        "enablePreview", "hidePrompts", "isPrivate", "priority", "modelId"]
 
 
-def test_the_video_road_sends_the_fixture_through_gql_mutate_unchanged(monkeypatch):
+def test_the_video_road_sends_one_door_create_and_no_mutation(monkeypatch):
     sent = []
-    monkeypatch.setattr(core, "gql_mutate", lambda s, q, v=None: sent.append(v["parameters"])
-                        or {"createGenerationTask": {"id": "V1"}})
-    monkeypatch.setattr(core, "_create", lambda *a, **k: pytest.fail("video rode the door"))
+    monkeypatch.setattr(core, "gql_mutate", lambda *a, **k: pytest.fail("a GraphQL create"))
+    monkeypatch.setattr(core, "_create", lambda s, kind, body: sent.append((kind, body))
+                        or {"id": "V1"})
     i2v, _r2v = _shots()
     req = gen_road.build_request({"mode": "I2V", "images": ["733917871331404290"],
                                   "prompt": "a fox runs", "duration": 5}, mode="video")
     assert gen_road.submit(object(), req, no_card=True) == {"task_id": "V1"}
-    assert json.dumps(sent[0], sort_keys=True) == json.dumps(i2v, sort_keys=True)
+    (kind, body), = sent
+    assert kind == "video"
+    assert json.dumps(body, sort_keys=True) == json.dumps(gen_params.to_wire("video", i2v),
+                                                          sort_keys=True)
+
+
 ENHANCE_BODY = {"enhanceType": "background-remover", "mediaId": "111"}
 # PixAI's constants.imageEnhancementPlugins, as its live config answers it (DECISIONS: the
 # per-plugin {workflowName, workflowVersion, args}); the names are the presets' pinned ones.
@@ -372,14 +385,16 @@ SENDERS = {
         ("web submit", lambda s, tmp: gen_road.submit(_web_jwt(s), gen_road.GenerationRequest(
             mode="enhance", parameters=dict(ENHANCE_BODY), no_card=True, media_id="111"))),
     ],
-    # Video and reference video stay on GraphQL (owner, 2026-11-19): web and both CLI runners.
+    # Video and reference video ride the door since 3.24: web and both CLI runners.
     "video": [
         ("web submit", lambda s, tmp: gen_road.submit(s, gen_road.GenerationRequest(
-            mode="video", parameters=dict(I2V_FIXTURE), no_card=True))),
+            mode="video", kind="video", parameters=dict(I2V_FIXTURE), no_card=True))),
         ("run_generate_video", lambda s, tmp: _drive(gen_cli.run_generate_video, _cli_args(
             tmp, image="733917871331404290", params_json=json.dumps(I2V_FIXTURE)))),
     ],
     "refvideo": [
+        ("web submit", lambda s, tmp: gen_road.submit(s, gen_road.GenerationRequest(
+            mode="video", kind="refvideo", parameters=dict(R2V_FIXTURE), no_card=True))),
         ("run_reference_video", lambda s, tmp: _drive(gen_cli.run_reference_video, _cli_args(
             tmp, ref_image=["733917871331404290"], params_json=json.dumps(R2V_FIXTURE)))),
     ],
@@ -406,11 +421,10 @@ def test_each_kind_has_one_road_and_every_sender_rides_it(kind, name, send, road
         assert all(k == kind for _r, k in roads)
 
 
-def test_the_road_table_is_closed_and_video_stays_on_graphql():
+def test_the_road_table_is_closed_and_every_kind_rides_the_door():
     assert set(gen_road.CREATE_ROAD) == {"image", "edit", "scene", "enhance", "fix", "video",
                                          "refvideo"}
-    assert set(gen_road.CREATE_ROAD.values()) <= {"rest", "graphql", "rest_post"}
-    assert gen_road.CREATE_ROAD["video"] == gen_road.CREATE_ROAD["refvideo"] == "graphql"
+    assert set(gen_road.CREATE_ROAD.values()) == {"rest"}
 
 
 # ---------------------------------------------------------------------------

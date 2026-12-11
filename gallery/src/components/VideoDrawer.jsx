@@ -10,7 +10,11 @@ import SpendButton from "./SpendButton.jsx";
 import {
   MODELS, MODEL_VMODES, MODE_LBL, MODE_PH, CHANNEL_CAP, CAMERA_OPTS, AUDIO_LANGS,
   DEFAULT_MODEL, SHOT_LABEL, bankView,
-  durationAllowed, modelTakes, refCap,
+  clampDuration, durationRange, rangeText, inputSeconds, modelTakes, refCap,
+  catalogOrder, catalogTemplates, templateSlots, templateHasPixaiPrompt, templatePictureCount,
+  audioOffered, ratiosFor,
+  VIDEO_PREFS_KEY, savedQuality, openingQuality,
+  applyTemplate as applyTemplateState,
   friendlyGenErr, refItem, primaryBank, setPrimaryBank, buildPayload, hasAnyRef,
   applyMode as applyModeState,
   applyModelGating as gateModelState,
@@ -23,7 +27,9 @@ import {
 import usePriceProbe from "../gen/usePriceProbe.js";
 import { requestPrice } from "../gen/priceRequest.js";
 import { priceKey } from "../gen/priceProbeCore.js";
-import { CARD_LENGTHS, groupCards, modelCards, pendingPrices } from "../gen/videoModelCardsCore.js";
+import { groupCards, modelCards, pendingPrices } from "../gen/videoModelCardsCore.js";
+import { fetchVideoCatalog } from "../gen/videoCatalog.js";
+import { accountPrefs } from "../hooks/useAccountPrefs.js";
 import { submitTask } from "../gen/submitTask.js";
 import { CEILING_MS } from "../notify/pollCadence.js";
 import { chipify as refChipify, promptText as refPromptText } from "../gen/refChips.js";
@@ -44,10 +50,10 @@ function RatioGlyph({ r }) {
   const h = y >= x ? L : Math.max(4, Math.round((L * y) / x));
   return <span className="mgd-rglyph" style={{ width: w, height: h }} aria-hidden="true" />;
 }
-function RatioGrid({ value, onPick, big }) {
+function RatioGrid({ value, onPick, big, ratios }) {
   return (
     <div className={"mgd-rgrid" + (big ? " big" : "")} role="radiogroup" aria-label="Aspect ratio">
-      {VIDEO_RATIOS.map((r) => (
+      {(ratios || VIDEO_RATIOS).map((r) => (
         <button key={r} type="button" role="radio" aria-checked={value === r}
           className={"mgd-rchip" + (value === r ? " on" : "")}
           title={r === "adaptive" ? "Auto — PixAI works the frame out from the references" : r}
@@ -58,7 +64,7 @@ function RatioGrid({ value, onPick, big }) {
     </div>
   );
 }
-function RatioPopover({ value, onPick }) {
+function RatioPopover({ value, onPick, ratios }) {
   const [open, setOpen] = useState(false);
   const ref = useRef(null);
   useEffect(() => {
@@ -83,7 +89,7 @@ function RatioPopover({ value, onPick }) {
       {open ? (
         <div className="mgd-ratiopop" role="dialog" aria-label="Aspect Ratio">
           <div className="mgd-ratiotitle">Aspect Ratio</div>
-          <RatioGrid value={value} onPick={(r) => { onPick(r); setOpen(false); }} />
+          <RatioGrid value={value} ratios={ratios} onPick={(r) => { onPick(r); setOpen(false); }} />
         </div>
       ) : null}
     </span>
@@ -110,7 +116,7 @@ function RatioPopover({ value, onPick }) {
    that table is now notify/pollCadence.js and there is exactly one gallery-side poller reading
    it. Still ONE poll loop per task -- this drawer's was REPLACED by the engine's, not joined to
    it. What stayed here is what is genuinely the drawer's: the refusal gates before any spend,
-   the wording of every status tier, and all fifteen DOM events.
+   the wording of every status tier, and all sixteen DOM events.
 
    PORT SHAPE. The vanilla was an event-based CUSTOM ELEMENT driven imperatively (prefill()) by its
    hosts; this stays a DROP-IN for that contract, not a rewrite of it:
@@ -118,10 +124,10 @@ function RatioPopover({ value, onPick }) {
      directly on it and a `mode` getter (see the useImperativeHandle below) -- so bindGenDrawer's
      el.addEventListener + el.prefill, App.jsx's document-level listeners, and every createElement
      call site keep working against a real node, exactly as they did against the custom element.
-   - The 15 events stay BUBBLING, composed DOM CustomEvents dispatched off that node (emit()), NOT
+   - The 16 events stay BUBBLING, composed DOM CustomEvents dispatched off that node (emit()), NOT
      React callback props: mg-submit / mg-result / mg-error / mg-slow / mg-paused / mg-dirty /
      mg-prompt-commit / mg-mode-commit / mg-duration-commit / mg-audio-commit / mg-model-commit /
-     mg-channel-commit / mg-helper-commit / mg-apply-all-request / mg-pick-request (the last
+     mg-channel-commit / mg-helper-commit / mg-template-commit / mg-apply-all-request / mg-pick-request (the last
      carrying a respond() in its detail). Hosts catch them unchanged. The *-commit events and
      mg-apply-all-request leave only from a direct user action (the userSetMode pattern), never
      from prefill or gating, so a host that answers one with a prefill cannot loop (issue #90).
@@ -162,6 +168,10 @@ function RatioPopover({ value, onPick }) {
 
 let lineSeq = 0;
 
+// A template card with no art of its own: the board's drawn placeholders (2A).
+const TPL_GRADS = ["#5b3d8f,#1d1a3a", "#2f5f7a,#1a1a35", "#8a4a77,#241a3f", "#4a4f9a,#1b1838",
+  "#3a7a6a,#171b33", "#7a5a3a,#201a30", "#6a3d8f,#161430", "#3d6a9a,#1c1a3c"];
+
 // A Loom render's submit id ([a-z0-9], well inside the server's [A-Za-z0-9_-]{1,64}): one per
 // Go click, so the server's journal can tell a replay of THIS render from a new one.
 const newSubmitId = () => "d" + Date.now().toString(36)
@@ -191,12 +201,16 @@ const VideoDrawer = forwardRef(function VideoDrawer(props, ref) {
     model: DEFAULT_MODEL,
     duration: 5,
     camera: "unset",
-    quality: "professional",
+    quality: openingQuality("", DEFAULT_MODEL),   // the saved choice lands once the prefs store answers
     channel: "normal",
     audioGen: false,
     audioLanguage: "english",
     videoHelper: false,  // DC 1919: 'Video prompt helper' off by default (the opposite of image gen)
     ratio: "adaptive",   // the Tsubaki Multi-Reference aspect ratio; Auto (nothing sent) by default
+    // The video template on (3.24, DESIGN_3.24 5; videoDrawerCore.applyTemplate), and the
+    // drawer as it was before it, which Remove puts back.
+    template: null,
+    preTemplate: null,
     negative: "",
     modeNote: "",
     rendering: false,
@@ -210,6 +224,76 @@ const VideoDrawer = forwardRef(function VideoDrawer(props, ref) {
   });
   const [, force] = useState(0);
   const rerender = useCallback(() => force((n) => n + 1), []);
+
+  // GET /api/video/catalog (contract C2/C5): the engines in PixAI's config order and the
+  // templates. Read once per page (gen/videoCatalog.js); until it lands, or when it fails, the
+  // picker shows its built-in order and the shelf is not drawn.
+  const catRef = useRef(null);
+  // A prefill that named a template before the catalog answered (the Loom's first prefill of a
+  // template shot comes as the drawer mounts): its tool id, applied when the catalog lands.
+  const pendingTpl = useRef("");
+  useEffect(() => {
+    let live = true;
+    fetchVideoCatalog().then((c) => {
+      if (!live || !c) return;
+      catRef.current = c;
+      const want = pendingTpl.current;
+      pendingTpl.current = "";
+      const t = want ? catalogTemplates(c).find((x) => x.toolId === want) : null;
+      if (t && !(st.current.template && st.current.template.toolId === want)) {
+        applyTemplateState(st.current, t);
+        followQuality();
+        syncPlaceholder();
+        rerender(); reprice();
+        return;
+      }
+      rerender();
+    });
+    return () => { live = false; };
+  }, []);   // eslint-disable-line react-hooks/exhaustive-deps
+  // QUALITY (DESIGN_3.24 3.3): the owner's saved choice (one, kept across engines), else the
+  // engine's default (videoDrawerCore.openingQuality). The choice is kept in the account's prefs
+  // store under VIDEO_PREFS_KEY -- the store the Generate dock keeps its settings in. A prefill
+  // that states quality (the Loom's draft rule, a Remix's recovered mode) holds until the next
+  // prefill; the Loom's drawer never reads or writes the saved choice.
+  const qSaved = useRef("");
+  const qPinned = useRef(false);
+  const followQuality = () => {
+    if (loomCtx || qPinned.current) return;
+    st.current.quality = openingQuality(qSaved.current, st.current.model);
+  };
+  useEffect(() => {
+    if (loomCtx) return undefined;
+    const store = accountPrefs();
+    let loaded = false;
+    const take = () => {
+      const snap = store.getSnapshot();
+      if (loaded || snap.status !== "ready") return;
+      loaded = true;
+      qSaved.current = savedQuality(snap.prefs && snap.prefs[VIDEO_PREFS_KEY]);
+      const was = st.current.quality;
+      followQuality();
+      if (st.current.quality !== was) { rerender(); reprice(); }
+    };
+    const off = store.subscribe(take);
+    store.ensureLoaded().then(take, () => {});
+    take();
+    return off;
+  }, []);   // eslint-disable-line react-hooks/exhaustive-deps
+  // The owner's own Basic | Professional click (the segment's onClick sets and prices it): kept
+  // as the saved choice. Never in the Loom, whose quality is the project's draft rule.
+  const saveQuality = (v) => {
+    if (loomCtx) return;
+    qSaved.current = v;
+    const store = accountPrefs();
+    const cur = store.getSnapshot().prefs && store.getSnapshot().prefs[VIDEO_PREFS_KEY];
+    store.set(VIDEO_PREFS_KEY, { ...(cur && typeof cur === "object" && !Array.isArray(cur) ? cur : {}), quality: v });
+  };
+  // The length slider (board 1A): the readout follows every tick, but nothing is priced until
+  // it has stopped for 400 ms -- then ONE re-quote of the drawer's own payload and the cards.
+  const sliding = useRef(false);
+  const slideTimer = useRef(0);
+  useEffect(() => () => clearTimeout(slideTimer.current), []);
 
   const [results, setResults] = useState([]);   // concurrent result lines
   // The ↺-from chip (SCOPE_2026-08-17 §2): "prefilled from run #NNNN", the video mirror of the
@@ -282,7 +366,8 @@ const VideoDrawer = forwardRef(function VideoDrawer(props, ref) {
     rerender();
     reprice();
   };
-  const userSetMode = (m) => { setMode(m, true); emit("mg-mode-commit", { vmode: m }); };
+  // A template holds the shot mode (Multi-reference) until it is removed.
+  const userSetMode = (m) => { if (st.current.template) return; setMode(m, true); emit("mg-mode-commit", { vmode: m }); };
 
   // The Model <select>'s own change listener: gate to the model's supported modes/duration. Pure
   // gating (which may switch mode off an unsupported one) + the React paint. prefill()'s own
@@ -370,7 +455,7 @@ const VideoDrawer = forwardRef(function VideoDrawer(props, ref) {
       respond: (media_id, thumb, is_nsfw) => {
         if (!media_id) return;
         const item = refItem({ media_id, thumb, is_nsfw });
-        if (bank === "vid") { st.current.vidSlots[i] = item; }
+        if (bank === "vid") { st.current.vidSlots[i] = item; applyModelGating(false); }
         else { const arr = primary(); arr[i] = item; setPrimary(arr); }
         rerender(); reprice();
       },
@@ -397,12 +482,68 @@ const VideoDrawer = forwardRef(function VideoDrawer(props, ref) {
   // mg-model-commit tells the host the shot's engine (issue #90) with the duration AS GATED
   // (clamped + snapped). No mode rides it: the host works the shot's mode out from its OWN card
   // (gatedShot), since this drawer's mode may be one a prefill gated silently.
-  const pickVideoModel = (v) => { st.current.model = v; applyModelGating(true); reprice(); emit("mg-model-commit", { model: v, duration: st.current.duration }); };
-  // A length stop (the Duration stops, and the model cards' length switch above them): a stop
-  // the engine does not take, or the one already on, does nothing.
-  const pickDuration = (d) => {
-    if (!durationAllowed(st.current.model, d) || d === st.current.duration) return;
-    st.current.duration = d; rerender(); reprice(); emit("mg-duration-commit", { duration: d });
+  // A template holds the engine: the other cards read "set by template" and cannot be chosen.
+  const pickVideoModel = (v) => {
+    if (st.current.template && v !== st.current.template.engine) return;
+    st.current.model = v; followQuality(); applyModelGating(true); reprice(); emit("mg-model-commit", { model: v, duration: st.current.duration });
+  };
+  // THE LENGTH SLIDER (3.24, board 1A; DESIGN_3.24 4). Every whole second in the engine's range
+  // (durationRange; a V4.2 total counts the reference video seconds). A tick moves the length and
+  // its readout at once; the quote -- the drawer's own badge and the cards -- is asked ONCE, 400 ms
+  // after the slider stops, never per tick. Go stays shut meanwhile: the probe's identity gate
+  // sees a payload it has not priced. mg-duration-commit leaves with that one quote.
+  const SLIDE_SETTLE_MS = 400;
+  const slideTo = (v) => {
+    const c = st.current;
+    const d = clampDuration(c.model, v, inputSeconds(c));
+    if (d === c.duration) return;
+    c.duration = d;
+    sliding.current = true;
+    rerender();
+    clearTimeout(slideTimer.current);
+    slideTimer.current = setTimeout(() => {
+      sliding.current = false;
+      // FORCED: a slide that ends on the length already priced still asks once (the badge was
+      // stale while it moved), and a slide that ends elsewhere asks anyway.
+      reprice({ force: true });
+      emit("mg-duration-commit", { duration: st.current.duration });
+      rerender();
+    }, SLIDE_SETTLE_MS);
+  };
+  // Arrows move a second (the range input's own); Page Up / Page Down move five.
+  const onSlideKey = (e) => {
+    if (e.key !== "PageUp" && e.key !== "PageDown") return;
+    e.preventDefault();
+    slideTo(st.current.duration + (e.key === "PageUp" ? 5 : -5));
+  };
+  // THE TEMPLATES SHELF (3.24, board 2A; DESIGN_3.24 5.2). Picking a card applies it (the
+  // engine and shot mode locked, the slider at its own length, "Your picture" and PixAI's own
+  // clip and prompt shown); picking it again, or Remove, puts the drawer back as it was.
+  // mg-template-commit tells a host (the Loom: a shot holds its template, DESIGN_3.24 5.5) the
+  // recipe on the shot, or null -- from a user action only, like every *-commit.
+  const pickTemplate = (t) => {
+    applyTemplateState(st.current, t);
+    followQuality();
+    syncPlaceholder();
+    rerender(); reprice();
+    const on = st.current.template;
+    emit("mg-template-commit", { recipe: on ? { recipe_id: String(on.recipeId), tool_id: String(on.toolId), name: String(on.name || ""), model: on.engine } : null,
+      model: st.current.model, duration: st.current.duration });
+  };
+  const removeTemplate = () => { if (st.current.template) pickTemplate(st.current.template); };
+  // Left / Right move between the shelf's cards, scrolling the shelf only (never the page).
+  const onShelfKey = (e) => {
+    if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+    const shelf = e.currentTarget;
+    const btns = Array.from(shelf.querySelectorAll(".mgd-tpl"));
+    const i = btns.indexOf(document.activeElement);
+    const next = btns[Math.min(btns.length - 1, Math.max(0, (i < 0 ? 0 : i + (e.key === "ArrowRight" ? 1 : -1))))];
+    if (!next) return;
+    e.preventDefault();
+    next.focus({ preventScroll: true });
+    const l = next.offsetLeft - shelf.offsetLeft, r = l + next.offsetWidth;
+    if (l < shelf.scrollLeft) shelf.scrollLeft = l;
+    else if (r > shelf.scrollLeft + shelf.clientWidth) shelf.scrollLeft = r - shelf.clientWidth;
   };
   // "Use these settings for every shot" (loomCtx only, issue #90 J): the five settings as the
   // form holds them, handed to the host, which asks first and writes them to the board's shots.
@@ -443,7 +584,8 @@ const VideoDrawer = forwardRef(function VideoDrawer(props, ref) {
     // Mode-dependent idle label is delivered through clear()'s one-shot hint override (the badge
     // has no setHint -- the idle state shows note||hint, and clear(h) sets that h).
     if (!hasAnyRef(p)) {
-      return { payload: p, idle: (st.current.mode === "r2v")
+      return { payload: p, idle: st.current.template ? "Add your picture to see the cost."
+        : (st.current.mode === "r2v")
         ? "Pick at least one reference to see the cost."
         : "Pick a source image to see the cost." };
     }
@@ -477,7 +619,7 @@ const VideoDrawer = forwardRef(function VideoDrawer(props, ref) {
   const doGenerate = async () => {
     const s = st.current, p = payload();
     if (!hasAnyRef(p)) {
-      pushLine({ kind: "error", text: (s.mode === "r2v" ? "Pick at least one reference first." : "Pick a source image first.") });
+      pushLine({ kind: "error", text: (s.template ? "Add your picture first." : s.mode === "r2v" ? "Pick at least one reference first." : "Pick a source image first.") });
       return;
     }
     if (flfMissingStart()) {
@@ -659,7 +801,17 @@ const VideoDrawer = forwardRef(function VideoDrawer(props, ref) {
     rerender(); reprice();
   };
   const prefill = (o) => {
+    // A prefill that names a template ({tool_id} or {toolId}, as a Loom shot records it) applies
+    // the catalog's own copy; one the catalog does not list (or not loaded yet) is dropped.
+    if (o && o.template !== undefined) {
+      const want = o.template && String(o.template.toolId || o.template.tool_id || "");
+      const t = want ? catalogTemplates(catRef.current).find((x) => x.toolId === want) : null;
+      pendingTpl.current = want && !catRef.current ? want : "";
+      o = { ...o, template: t || null };
+    }
     const r = applyPrefillState(st.current, o);
+    qPinned.current = !!(o && o.quality != null);
+    followQuality();
     syncPlaceholder();
     if (r.setPrompt != null) promptSet(r.setPrompt);
     rerender(); reprice();
@@ -738,6 +890,13 @@ const VideoDrawer = forwardRef(function VideoDrawer(props, ref) {
   // it from the form is exactly as truthful as writing it at fire time was, with no second state
   // to keep in step. The red (not amber) colour is re-asserted by gen-drawer.css's own override.
   const warn = s.model === "v4.0" ? "V4.0 full — ~2.5× Lite" : "";
+  // A template that does not leave audio to the owner locks the switch (C5 userSettings).
+  const audioOn = audioOffered(s);
+  // The slider's range on the engine in use (a V4.2 total counts the reference video seconds).
+  const lenRange = durationRange(s.model, inputSeconds(s));
+  const lenId = "mgd-len-" + (loomCtx ? "loom" : inDock ? "dock" : "inline");
+  // The shelf's templates: the catalog's usable ones (an unknown slot or engine hides one).
+  const templates = catalogTemplates(catRef.current);
 
   // ---- the model cards' prices (look pick round 2, topic 4 C) ---------------------------------
   // Each card prices THIS drawer's payload with only the engine and the length changed
@@ -753,11 +912,11 @@ const VideoDrawer = forwardRef(function VideoDrawer(props, ref) {
   const ownKey = priceKey(payload());
   const probeAnswer = (k) => (probe.verdict && probe.verdict.settled && probe.verdict.pricedKey === k
     && probe.response ? probe.response : undefined);
-  const cards = modelCards(s, { prompt: cardPrompt,
+  const cards = modelCards(s, { prompt: cardPrompt, order: catalogOrder(catRef.current),
     price: (k) => (k === ownKey ? probeAnswer(k)
       : cardAnswers.current.has(k) ? cardAnswers.current.get(k) : undefined) });
   useEffect(() => {
-    if (!cardsOn || cardBusy.current) return;
+    if (!cardsOn || cardBusy.current || sliding.current) return;   // the slider asks once it stops
     const next = pendingPrices(cards, s.duration, (k) => k === ownKey || cardAnswers.current.has(k))[0];
     if (!next) return;
     cardBusy.current = true;
@@ -833,9 +992,11 @@ const VideoDrawer = forwardRef(function VideoDrawer(props, ref) {
   // ---- SHOT MODE + the ref/frame banks (DC 1346-1376, getters 2842-2895) ----------------
   // ALL three segments always render; one the engine lacks is dimmed (opacity .35, not-allowed,
   // title '<label> needs the V4.0 pair'), never removed -- the DC's shotModes.
+  // A template holds Multi-Reference: the other two read "set by the template" until Remove.
+  const tpl = s.template || null;
   const shotModes = ["i2v", "flf", "r2v"].map((v) => {
-    const ok = allowedModes.indexOf(v) >= 0;
-    return { v, ok, label: SHOT_LABEL[v], title: ok ? SHOT_LABEL[v] : SHOT_LABEL[v] + " needs the V4.0 pair" };
+    const ok = allowedModes.indexOf(v) >= 0 && (!tpl || v === "r2v");
+    return { v, ok, label: SHOT_LABEL[v], title: ok ? SHOT_LABEL[v] : tpl ? SHOT_LABEL[v] + " — set by the template" : SHOT_LABEL[v] + " needs the V4.0 pair" };
   });
 
   // Removing a pick is the click on the filled slot itself (DC slot.onClick filters it out; no
@@ -866,7 +1027,27 @@ const VideoDrawer = forwardRef(function VideoDrawer(props, ref) {
   // (up to 6) + Video references (up to 3), each the filled picks plus ONE trailing empty slot
   // while under the cap; otherwise Start frame (+ End frame, optional, on First & Last).
   const banks = [];
-  if (isR2v) {
+  if (tpl) {
+    // A template's own slots (board 2A; DESIGN_3.24 5.3): the picture the owner adds is a slot
+    // box; PixAI's clip (and any picture it supplies) is shown, fixed, with no remove. The
+    // prompt is the composer's (read-only below); the length is the slider.
+    const roles = templateSlots(tpl);
+    const pics = Math.max(1, templatePictureCount(tpl));
+    for (let i = 0; i < pics; i++) {
+      const item = s.imgSlots[i] && s.imgSlots[i].media_id ? s.imgSlots[i] : null;
+      banks.push({ label: "Your picture" + (pics > 1 ? " " + (i + 1) : ""), note: "face and body clearly visible",
+        slots: [slotBox({ key: "tp" + i, item, bank: "primary", index: i, caption: "+ image",
+          title: item ? "Your picture (click to remove)" : "Pick from your gallery" })] });
+    }
+    roles.forEach((x, i) => {
+      if (x.role !== "clip" && x.role !== "pixai-picture") return;
+      const clip = x.role === "clip";
+      banks.push({ label: clip ? "PixAI's clip" : "PixAI's picture", note: "part of the template",
+        slots: [<div key={"tf" + i} className="mgd-slot fixed" title={(clip ? "PixAI's clip" : "PixAI's picture") + " — part of the template, sent as the template sets it"}>
+          <div className="mgd-slotcap">{clip ? (x.duration != null ? Math.round(x.duration) + " s" : "clip") : "PixAI"}</div>
+        </div>] });
+    });
+  } else if (isR2v) {
     const iv = bankView(s.imgSlots, 6);
     const imgs = iv.filled.map(({ item, index }, n) => slotBox({ key: "img" + index, item, bank: "primary", index,
       badge: "@image" + (n + 1), title: "Image reference " + (n + 1) }));
@@ -899,9 +1080,19 @@ const VideoDrawer = forwardRef(function VideoDrawer(props, ref) {
   // The 'Rendering…' label swap is NOT drawn (the DC's generate() never relabels) -- kept
   // deliberately: it is the visible half of the submit lock (rendering latch, unlocked on the
   // server's answer), the double-submit guard on a ~210k-credit action.
+  // A template whose recipe supplies the prompt shows it read-only in the box's place (board
+  // 2A); the owner's own text stays in the hidden box and is back on Remove.
+  const tplPrompt = !!(tpl && templateHasPixaiPrompt(tpl));
   const promptField = (
-    <div ref={ceRef} className={"mgd-ce" + (inDock ? " mgdock-prompt-ce" : "")} contentEditable suppressContentEditableWarning
-      data-placeholder={MODE_PH[s.mode]} onInput={onCeInput} onBlur={onCeBlur} />
+    <>
+      <div ref={ceRef} className={"mgd-ce" + (inDock ? " mgdock-prompt-ce" : "")} contentEditable suppressContentEditableWarning
+        data-placeholder={MODE_PH[s.mode]} onInput={onCeInput} onBlur={onCeBlur} style={tplPrompt ? { display: "none" } : undefined} />
+      {tplPrompt ? (
+        <div className={"mgd-ce mgd-tplprompt" + (inDock ? " mgdock-prompt-ce" : "")} aria-readonly="true">
+          {tpl.prompt ? <>Template prompt, PixAI's and read-only: “{tpl.prompt}”</> : "PixAI's prompt"}
+        </div>
+      ) : null}
+    </>
   );
   // Disabled on an engine without a negative prompt (videoDrawerCore.MODEL_FIELDS -- the Tsubaki
   // engines): the typed text stays in the box and buildPayload sends '' for it.
@@ -919,7 +1110,7 @@ const VideoDrawer = forwardRef(function VideoDrawer(props, ref) {
   );
   // The price rides inside the button (look pick round 2, topic 1 B), and the button stays
   // dim until it knows -- before this the Video button looked lit with nothing priced.
-  const goIdle = isR2v ? "pick a reference first" : flfMissingStart() ? "pick a start frame first" : "pick a picture first";
+  const goIdle = tpl ? "price shows with your picture" : isR2v ? "pick a reference first" : flfMissingStart() ? "pick a start frame first" : "pick a picture first";
   const goButton = (
     <SpendButton className={inDock ? "mgdock-gen" : "mgd-go"} offClass={inDock ? "off" : ""}
       quote={quote} idle={goIdle}
@@ -938,7 +1129,7 @@ const VideoDrawer = forwardRef(function VideoDrawer(props, ref) {
         <span>{chosenModel ? chosenModel.label : s.model}</span>
       </span>
       <span className="mgdock-frames">{SHOT_LABEL[s.mode] || s.mode} · {s.duration}s</span>
-      {ratioOffered(s) ? <RatioPopover value={s.ratio} onPick={pickRatio} /> : null}
+      {ratioOffered(s) ? <RatioPopover value={s.ratio} ratios={ratiosFor(s.model)} onPick={pickRatio} /> : null}
       {reuse && (
         <button type="button" className={"mgdock-reusefrom" + (reuse.partial ? " warn" : "")}
           onClick={() => setReuseChip(null)}
@@ -977,7 +1168,7 @@ const VideoDrawer = forwardRef(function VideoDrawer(props, ref) {
           <div className="mgd-sec">Mode &amp; channel</div>
           <div className="mgd-seg mgd-quality-wrap" role="radiogroup" aria-label="Mode">
             {[["basic", "Basic"], ["professional", "Professional"]].map(([v, l]) => (
-              <button key={v} type="button" role="radio" aria-checked={s.quality === v} className={"mgd-quality" + (s.quality === v ? " on" : "")} onClick={() => { if (st.current.quality === v) return; st.current.quality = v; rerender(); reprice(); }}>{l}</button>
+              <button key={v} type="button" role="radio" aria-checked={s.quality === v} className={"mgd-quality" + (s.quality === v ? " on" : "")} onClick={() => { if (st.current.quality === v) return; st.current.quality = v; rerender(); reprice(); saveQuality(v); }}>{l}</button>
             ))}
           </div>
           <div className="mgd-chan">
@@ -989,8 +1180,8 @@ const VideoDrawer = forwardRef(function VideoDrawer(props, ref) {
             <div className="mgd-chancap">{s.channel === "enhanced" ? <><Icon name="crown" /> </> : null}{CHANNEL_CAP[s.channel]}</div>
           </div>
           <div className="mgd-sws">
-            <label className="mgd-sw" title="Spoken lines in the prompt become voiceover">
-              <input type="checkbox" className="mgd-audio" checked={s.audioGen}
+            <label className={"mgd-sw" + (audioOn ? "" : " off")} title={audioOn ? "Spoken lines in the prompt become voiceover" : "Generate audio — set by the template"}>
+              <input type="checkbox" className="mgd-audio" checked={audioOn && s.audioGen} disabled={!audioOn}
                 onChange={(e) => { st.current.audioGen = e.target.checked; rerender(); reprice(); emit("mg-audio-commit", { audioGen: e.target.checked, audioLanguage: st.current.audioLanguage }); }} />
               <span className="mgd-swtrack"><i /></span>
               <span className="mgd-swlab">Generate audio</span>
@@ -1001,7 +1192,7 @@ const VideoDrawer = forwardRef(function VideoDrawer(props, ref) {
               <span className="mgd-swtrack"><i /></span>
               <span className="mgd-swlab">Video prompt helper</span>
             </label>
-            {s.audioGen ? (
+            {audioOn && s.audioGen ? (
               <select className="mgd-sel mgd-lang" value={s.audioLanguage} aria-label="Audio language"
                 onChange={(e) => { st.current.audioLanguage = e.target.value; rerender(); reprice(); emit("mg-audio-commit", { audioGen: st.current.audioGen, audioLanguage: e.target.value }); }}>
                 {AUDIO_LANGS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
@@ -1009,6 +1200,40 @@ const VideoDrawer = forwardRef(function VideoDrawer(props, ref) {
             ) : null}
           </div>
         </div>
+
+        {/* THE TEMPLATES SHELF (3.24, board 2A, DESIGN_3.24 5.2): under Mode & channel, one row
+            scrolling sideways (native scroll with snap; the arrow keys move between cards). Not
+            drawn until the catalog lists a template this drawer can show. */}
+        {templates.length ? (
+          <div className="mgd-slab mgd-tplslab" style={{ animationDelay: "0ms" }}>
+            <div className="mgd-hd">
+              <div className="mgd-sec">Templates · {templates.length}</div>
+              <span className="mgd-rng">scroll for more</span>
+            </div>
+            <div className="mgd-shelf" role="group" aria-label="Video templates" onKeyDown={onShelfKey}>
+              {templates.map((t, i) => {
+                const cur = !!(tpl && tpl.toolId === t.toolId);
+                return (
+                  <button key={t.toolId} type="button" className={"mgd-tpl" + (cur ? " cur" : "")} aria-pressed={cur}
+                    title={t.name + " · " + (t.engineLabel || t.engine) + (cur ? " — applied (click to remove)" : "")}
+                    onClick={() => pickTemplate(t)}>
+                    {t.art ? <img className="mgd-tplart" src={t.art} alt="" decoding="async" />
+                      : <i className="mgd-tplart" style={{ background: "linear-gradient(140deg," + TPL_GRADS[i % TPL_GRADS.length] + ")" }} />}
+                    <b>{t.name}</b>
+                    <span>{t.engineLabel || t.engine}{t.membershipTier ? " · " + t.membershipTier : ""}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        ) : null}
+        {tpl ? (
+          <div className="mgd-applied">
+            Template <b>{tpl.name}</b> · {tpl.engineLabel || (chosenModel ? chosenModel.label : s.model)}
+            <span className="mgd-lockline">Model set by the template</span>
+            <button type="button" className="mgd-x" onClick={removeTemplate}>Remove</button>
+          </div>
+        ) : null}
 
         {/* The row under the strip: SHOT MODE (about a third, its frames side by side and wrapping)
             beside the model picker (about two thirds). */}
@@ -1039,7 +1264,7 @@ const VideoDrawer = forwardRef(function VideoDrawer(props, ref) {
               direct to /api/upload since audio is not catalogued; audio_refs ride the payload and
               the Loom's shot prefill carries audio_ref). Drawn as one more DC bank/slot. Owner to
               rule; drop this block + the audSlot plumbing together if ruled out. */}
-          {isR2v ? (
+          {isR2v && !tpl ? (
             <div className="mgd-bank">
               <div className="mgd-bankhd">
                 <div className="mgd-banklbl">Audio reference</div>
@@ -1074,7 +1299,7 @@ const VideoDrawer = forwardRef(function VideoDrawer(props, ref) {
           {!inDock && !loomCtx && ratioOffered(s) ? (
             <div className="mgd-ratioblock">
               <div className="mgd-sec">Aspect ratio</div>
-              <RatioGrid value={s.ratio} onPick={pickRatio} big />
+              <RatioGrid value={s.ratio} ratios={ratiosFor(s.model)} onPick={pickRatio} big />
             </div>
           ) : null}
           <div className={"mgd-cam-wrap" + (isR2v ? " hid" : "")} aria-hidden={isR2v || undefined}>
@@ -1100,20 +1325,16 @@ const VideoDrawer = forwardRef(function VideoDrawer(props, ref) {
               the chip grid ran; the length switch is the Duration control's own handler. */}
           <div className="mgd-enghd mgd-mchd">
             <div className="mgd-sec">Models · this picture</div>
-            <div className="mgd-seg mgd-mcseg" role="radiogroup" aria-label="Length">
-              {CARD_LENGTHS.indexOf(s.duration) < 0 && (
-                <span role="radio" aria-checked="true" aria-readonly="true" className="mgd-lenchip on"
-                  title={s.duration + " seconds (this run's length; pick 5, 10 or 15 to change it)"}>{s.duration}s</span>
-              )}
-              {CARD_LENGTHS.map((d) => {
-                const ok = durationAllowed(s.model, d);
-                return (
-                  <button key={d} type="button" role="radio" aria-checked={d === s.duration} aria-disabled={!ok}
-                    className={(d === s.duration ? "on" : "") + (ok ? "" : " off")}
-                    title={d + " seconds" + (ok ? "" : " — not on this engine")}
-                    onClick={() => pickDuration(d)}>{d}s</button>
-                );
-              })}
+            <div className="mgd-len">
+              <label className="mgd-rng" htmlFor={lenId}>Length</label>
+              <input type="range" id={lenId} className="mgd-lenrange"
+                min={lenRange.stops ? lenRange.stops[0] : lenRange.lo}
+                max={lenRange.stops ? lenRange.stops[lenRange.stops.length - 1] : lenRange.hi}
+                step={lenRange.stops ? (lenRange.stops.length === 2 ? lenRange.stops[1] - lenRange.stops[0] : 1) : lenRange.step}
+                value={s.duration} aria-label="Length in seconds" aria-valuetext={s.duration + " seconds"}
+                onChange={(e) => slideTo(e.target.value)} onKeyDown={onSlideKey} />
+              <span className="mgd-lenread">{s.duration} s</span>
+              <span className="mgd-rng">{rangeText(lenRange)} on {chosenModel ? chosenModel.label : s.model}</span>
             </div>
           </div>
           <div className="mgd-mcards" role="radiogroup" aria-label="Video model" ref={mcardsRef}>
@@ -1122,18 +1343,20 @@ const VideoDrawer = forwardRef(function VideoDrawer(props, ref) {
                 <div className="mgd-fh"><span>{g.label}</span><small>{g.cards.length} {g.cards.length > 1 ? "models" : "model"}</small></div>
                 <div className="mgd-grid2">
                   {g.cards.map((c) => (
-                    <div key={c.value} role="radio" aria-checked={c.inUse}
-                      className={"mgd-mcard" + (c.inUse ? " cur" : "")} data-model={c.value}>
+                    <div key={c.value} role="radio" aria-checked={c.inUse} aria-disabled={c.locked || undefined}
+                      className={"mgd-mcard" + (c.inUse ? " cur" : "") + (c.locked ? " lock" : "")} data-model={c.value}>
                       <div className="mgd-mcrow">
                         <span className="mgd-mct">{c.label}</span>
                         {c.inUse ? <span className="mgd-mcuse on">in use</span>
+                          : c.locked ? <span className="mgd-mcuse">set by template</span>
                           : <button type="button" className="mgd-mcuse" data-model={c.value} onClick={() => pickVideoModel(c.value)}>Use this</button>}
                       </div>
                       <div className="mgd-mccaps">
                         {c.caps.map(([t, kind]) => <span key={t} className={"mgd-cap" + (kind ? " " + kind : "")}>{t}</span>)}
                       </div>
                       <span className="mgd-mcm">{c.modes}</span>
-                      <span className="mgd-mcm mgd-mcprice">{c.line}</span>
+                      <span className="mgd-mcm">{c.range}</span>
+                      <span className={"mgd-mcm mgd-mcprice" + (c.lineNo ? " no" : "")}>{c.line}</span>
                       <span className={"mgd-mcm mgd-mccover" + (c.cover.ok ? " ok" : "")}>{c.cover.text}</span>
                     </div>
                   ))}

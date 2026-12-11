@@ -31,6 +31,7 @@ import { spendMidsOf, selectedTakeView } from "./loom-takes-core.js";
 // re-exported there from priceProbeCore.js.
 import {
   MODELS, DEFAULT_MODEL, modelRetired, MODEL_VMODES, SHOT_LABEL, refCap, gatedShot, priceKey,
+  clampDuration,
 } from "../../gallery/src/gen/videoDrawerCore.js";
 
 // ---------- continuity / connection-method metadata ----------
@@ -168,8 +169,29 @@ const engineId = (v) => {
   const s = String(v == null ? "" : v).trim();
   return MODELS.some((m) => m.value === s) && !modelRetired(s) ? s : DEFAULT_MODEL;
 };
-/** The engine a card renders on: its videoModel when that is a real engine, else the default. */
-export const engineOf = (c) => engineId(c && c.videoModel);
+// A shot can hold a video template (3.24, DESIGN_3.24 5.5): `recipe {id, toolId, model}`, the
+// owner's picture its R2V image reference. The template holds the engine (as the drawer locks
+// it) and the shot goes out as Multi-Reference carrying the recipe (contract C3/C5: only the two
+// ids; the server fills the rest from its own catalog). null when the shot holds none.
+// A shot's video template (3.24, DESIGN_3.24 5.5): card.recipe as the drawer's
+// mg-template-commit records it, {recipe_id, tool_id, name, model}; the design note's
+// {id, toolId, model} spelling reads the same. Null when the shot holds none.
+export const shotTemplate = (c) => {
+  const r = c && c.recipe;
+  if (!r || typeof r !== "object") return null;
+  const recipeId = r.recipe_id || r.id, toolId = r.tool_id || r.toolId;
+  return recipeId && toolId ? { recipe_id: String(recipeId), tool_id: String(toolId),
+    name: String(r.name || ""), model: String(r.model || "") } : null;
+};
+/** The shot's send record line (DESIGN_3.24 5.5): "Rendering… (task 123456)", naming the
+    template when the shot holds one ("… · template Open the door"). */
+export const renderingLine = (c, taskId) => {
+  const t = shotTemplate(c);
+  return "Rendering… (task " + String(taskId).slice(-6) + ")" + (t && t.name ? " · template " + t.name : "");
+};
+/** The engine a card renders on: its template's, else its videoModel when that is a real engine,
+    else the default. */
+export const engineOf = (c) => { const t = shotTemplate(c); return engineId(t && t.model ? t.model : (c && c.videoModel)); };
 /** The drawer's name for an engine ("Tsubaki Video"); an unknown id names the default's. */
 export const engineLabel = (v) => { const id = engineId(v); const m = MODELS.find((x) => x.value === id); return m ? m.label : id; };
 
@@ -185,6 +207,7 @@ export const cardModeForVmode = (v) => (v === "flf" ? "FLF" : v === "i2v" ? "I2V
 // mode agrees, so a V2V shot on an engine with Multi-Reference stays V2V.
 export const shotModeOf = (c) => {
   const x = c || {};
+  if (shotTemplate(x)) return "R2V";   // a template shot is Multi-Reference, whatever the card says
   const g = gatedShot(drawerModeFor(x.mode), x.duration, engineOf(x));
   return g.mode === drawerModeFor(x.mode) ? (x.mode || "R2V") : cardModeForVmode(g.mode);
 };
@@ -737,8 +760,13 @@ export const shotPayload = (entry, project, imgSrc) => {
   // Draft mode renders every shot at the cheaper "basic" quality for blocking out an
   // animatic; approve the cut, turn Draft off, and re-generate the keepers at pro. Carried
   // on the payload so BOTH the price preview and the actual submit see the same quality.
+  const tpl = shotTemplate(c);
+  // THE LENGTH, gated by the drawer's range function (3.24, DESIGN_3.24 4): a shot's own length
+  // stays the shot's, clamped into its engine's range (whole seconds; V3.0 Lite's 5 or 10) so
+  // the card prices and sends what the drawer would show. A template's clip seconds are the
+  // server's to count (the card does not hold them).
   return { mode: c.mode, prompt: shotText(e, project, imgSrc), images: imgs.map((x) => x.d),
-           video_refs: vids, duration: c.duration, quality: project.draft ? "basic" : "professional",
+           video_refs: tpl ? [] : vids, duration: clampDuration(engine, c.duration), quality: project.draft ? "basic" : "professional",
            generate_audio: !!c.audioGen, audio_language: c.audioLanguage || "english",
            // The Channel (Normal/Private) -- the SAME real field mg-generate-drawer's own
            // channel select has always submitted (is_private: enhanced), and the server's
@@ -753,11 +781,14 @@ export const shotPayload = (entry, project, imgSrc) => {
            video_model: engine,
            // The drawer's prompt-helper switch (i2vPro.usePromptsHelper on the server).
            prompt_helper: !!c.videoHelper,
+           // The shot's template (DESIGN_3.24 5.5), its two ids only; absent otherwise, so every
+           // other shot's payload is byte-identical to before.
+           ...(tpl ? { template: { recipe_id: tpl.recipe_id, tool_id: tpl.tool_id } } : {}),
            // Client-only, like hasInput (never fingerprinted, never POSTed): what the shot holds
            // that this payload leaves out -- see the two comments above.
            held: { images: all.length - imgs.length,
-             videos: drawerModeFor(c.mode) === "r2v" ? allVids.length - vids.length : 0 },
-           hasInput: (imgs.length + vids.length) > 0 };
+             videos: tpl ? allVids.length : drawerModeFor(c.mode) === "r2v" ? allVids.length - vids.length : 0 },
+           hasInput: (imgs.length + (tpl ? 0 : vids.length)) > 0 };
 };
 
 // Every thumbnail id this shot's payload and prompt can resolve a picture through (issue #90,

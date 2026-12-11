@@ -13,6 +13,10 @@
 // '~2.5× cost' chip on V4.0 Preview is not in the DC's caps (fidelity checklist, EXTRA) -- kept:
 // it is the roster's own cost caution for the dearest engine, and the roster is the source.
 export const MODELS = [
+  // V4.2 and V4.2 Lite (3.24, DESIGN_3.24 3.2): the board's tags (LOOK_BOARD_2026-12-11_v42-video
+  // mock 1A), "new" drawn as the emerald chip (CAP_KIND).
+  { value: "v4.2", label: "V4.2", caps: ["new", "multi-image ref", "video ref", "end frame"] },
+  { value: "v4.2.1", label: "V4.2 Lite", caps: ["new", "multi-image ref", "video ref", "end frame"] },
   { value: "v4.0", label: "V4.0 Preview", caps: ["multi-ref", "audio", "15s", "top quality", "~2.5× cost"] },
   { value: "v4.0.1", label: "V4.0 Lite Preview", caps: ["multi-ref", "audio", "15s", "end-frame"] },
   // The version titles PixAI returns for these two ids (PROBE_2026-09-26 V01). tbkv1.0 prices
@@ -25,6 +29,11 @@ export const MODELS = [
   { value: "v3.0.1", label: "V3.0 Flash", caps: ["multi-shot", "hires", "fastest", "no card"] },
   { value: "v2.7", label: "V2.7 (High Dynamics)", caps: ["camera moves", "dynamic", "no card"] },
 ];
+// The engines any picker offers, in the fallback order (C1: gen_params.VIDEO_PICKER_ENGINES).
+// MODELS keeps V3.2, V3.0, V3.0 Flash and V2.7 so old videos keep their labels and still read,
+// collect and remix; they leave the picker as they left PixAI's (DESIGN_3.24 3.2). The live
+// order is PixAI's config, through GET /api/video/catalog (pickerModels' `order`).
+export const PICKER_ENGINES = ["v4.2", "v4.2.1", "v4.0", "v4.0.1", "tbkv1.0.1", "tbkv1.0", "v3.0.2"];
 // The engine the drawer opens on. The DC marks it with an emerald 'default' chip (DC 1846 V4.0
 // Lite caps end with ['default','hot']); modelCaps() appends that chip to THIS engine's real caps.
 export const DEFAULT_MODEL = "v4.0.1";
@@ -45,8 +54,23 @@ export function modelRetired(v, now) {
   const t = now == null ? videoClock() : +now;
   return t >= Date.parse(when);
 }
-// The engines the picker offers: MODELS minus any retired at `now`.
-export function pickerModels(now) { return MODELS.filter((m) => !modelRetired(m.value, now)); }
+// The engines the picker offers, minus any retired at `now`. `order` is the catalog's engine
+// list (GET /api/video/catalog models, PixAI's config order): an engine it lists and this table
+// knows is shown in that order; one this table does not know is not shown. No order (the call
+// failed, or listed nothing this table knows) falls back to PICKER_ENGINES.
+export function pickerModels(now, order) {
+  const known = (v) => PICKER_ENGINES.indexOf(v) >= 0 && MODELS.some((m) => m.value === v);
+  let vals = Array.isArray(order) ? order.map((v) => String(v == null ? "" : v).trim()).filter(known) : [];
+  vals = vals.filter((v, i) => vals.indexOf(v) === i);
+  if (!vals.length) vals = PICKER_ENGINES.slice();
+  return vals.map((v) => MODELS.find((m) => m.value === v)).filter((m) => m && !modelRetired(m.value, now));
+}
+// The engine order a catalog answer gives (its models' values), or null when it has none.
+export function catalogOrder(catalog) {
+  const ms = catalog && Array.isArray(catalog.models) ? catalog.models : null;
+  if (!ms || !ms.length) return null;
+  return ms.map((m) => (m && typeof m === "object" ? m.value : m));
+}
 // The one-line note when a retired engine falls to the default.
 export function retiredNote(v) {
   const m = MODELS.find((x) => x.value === v);
@@ -60,7 +84,9 @@ export function retiredNote(v) {
 // the PRICE, and whether a card actually covers THIS clip, stays CostBadge's truth.
 // null => NO claim either way: the Tsubaki engines' card coverage is unobserved (and the site
 // lets a non-member generate on them without a card), so the meta line defers to the badge.
-export const MODEL_CARD = { "v3.0.1": false, "v2.7": false, "tbkv1.0": null, "tbkv1.0.1": null };
+export const MODEL_CARD = { "v3.0.1": false, "v2.7": false, "tbkv1.0": null, "tbkv1.0.1": null,
+  // V4.2's card coverage is unobserved (the account holds no cards, DESIGN_3.24 6): no claim.
+  "v4.2": null, "v4.2.1": null };
 // The meta-line / chip-title wording for each MODEL_CARD value, in one place.
 export function cardClaim(v) {
   const c = MODEL_CARD[v];
@@ -68,7 +94,7 @@ export function cardClaim(v) {
 }
 // The DC's capStyle kind tiers (DC 1877-1880): 'hot' = emerald, 'crown' = pink, else plain.
 // Mapped by cap TEXT so the real caps above stay plain strings.
-export const CAP_KIND = { "top quality": "crown", "cheap": "hot", "fastest": "hot", "default": "hot" };
+export const CAP_KIND = { "top quality": "crown", "cheap": "hot", "fastest": "hot", "default": "hot", "new": "hot" };
 // [label, kind] pairs for the chip row: the engine's real caps, plus 'default' on DEFAULT_MODEL.
 export function modelCaps(v) {
   const m = MODELS.find((x) => x.value === v);
@@ -78,7 +104,7 @@ export function modelCaps(v) {
 }
 // DC 2900: videoModelMeta = maxDur + 's max · ' + (card ? 'V4.0 cards apply' : 'never card-covered').
 export function modelMeta(v) {
-  return (MODEL_MAXDUR[v] || 10) + "s max · " + cardClaim(v);
+  return rangeTop(durationRange(v)) + "s max · " + cardClaim(v);
 }
 export const SHOT_LABEL = { i2v: "First Frame", flf: "First & Last", r2v: "Multi-Reference" };
 
@@ -98,6 +124,8 @@ export const SHOT_LABEL = { i2v: "First Frame", flf: "First & Last", r2v: "Multi
 // model, mediaId, usePromptsHelper, prompts, mode, duration, tailMediaId, generateAudio,
 // audioLanguage (no negative, no camera -- see MODEL_FIELDS).
 export const MODEL_VMODES = {
+  "v4.2": ["i2v", "flf", "r2v"],
+  "v4.2.1": ["i2v", "flf", "r2v"],
   "v4.0": ["i2v", "flf", "r2v"],
   "v4.0.1": ["i2v", "flf", "r2v"],
   "tbkv1.0.1": ["i2v", "flf", "r2v"],
@@ -109,20 +137,60 @@ export const MODEL_VMODES = {
   "v2.7": ["i2v"],
 };
 
-// Per-model MAX duration. 15s is the v4.0 pair's and the Tsubaki pair's (both tbkv tasks on the
-// wire are 15 s -- moonglade_backup.VIDEO_15S_MODELS); absent => 10s cap. Enabling V2.7 /
-// V3.0 Flash without this would newly expose a 15s option PixAI does not support on those
-// engines, at ~84,000 credits for a V2.7 clip with no card to cover it.
-export const MODEL_MAXDUR = { "v4.0": 15, "v4.0.1": 15, "tbkv1.0": 15, "tbkv1.0.1": 15 };
+// LENGTHS (3.24, DESIGN_3.24 3.2 and 4; contract C1). One range per engine replaces the old
+// MODEL_MAXDUR / MODEL_DURATIONS / durationAllowed / DURATIONS / snapDuration: any whole second
+// from lo to hi (6 s included wherever the range has it), or a short list of stops (V3.0 Lite:
+// 5 or 10). gen_params.video_durations is the Python twin, and a test holds the two tables equal.
+export const DURATION_RANGE = {
+  "v4.2": [5, 30, 1], "v4.2.1": [5, 30, 1],
+  "v4.0": [5, 15, 1], "v4.0.1": [5, 15, 1],
+  "tbkv1.0": [5, 15, 1], "tbkv1.0.1": [5, 15, 1],
+  "v3.0.2": { stops: [5, 10] },
+};
+// The engines whose reference video seconds count against the output: input + output <= 30.
+export const MAX_TOTAL = { "v4.2": 30, "v4.2.1": 30 };
+export const TOTAL_SLACK = 0.25; // PixAI's quarter-second slack on the reference + output limit
+// Every other engine (V3.2, V3.0, V3.0 Flash, V2.7: read-only, no picker offers them) keeps the
+// lengths it took before 3.24, as stops.
+const LEGACY_STOPS = [5, 6, 10];
 
-// Per-engine allowed durations, mirroring moonglade_backup.VIDEO_MODEL_DURATIONS. The Tsubaki
-// panel (and the stored i2vPro schema) has 5/10/15 only -- no 6 s stop. Absent => DURATIONS
-// (the existing engines keep their 6 s stop, unchanged). The drawer dims a stop the engine does
-// not take (the over-cap stop's styling) and applyModelGating snaps onto the set.
-export const MODEL_DURATIONS = { "tbkv1.0": [5, 10, 15], "tbkv1.0.1": [5, 10, 15] };
-export function durationsFor(model) { return MODEL_DURATIONS[model] || DURATIONS; }
-export function durationAllowed(model, d) {
-  return durationsFor(model).indexOf(+d) >= 0 && +d <= (MODEL_MAXDUR[model] || 10);
+// {lo, hi, step} or {stops} for an engine. `inputSeconds` (optional) is the reference video
+// seconds the output shares a total with -- a template's own clip, the owner's video refs -- and
+// lowers hi on a MAX_TOTAL engine to total - input (never below lo: the server refuses past it).
+export function durationRange(model, inputSeconds) {
+  const r = DURATION_RANGE[String(model == null ? "" : model).trim()];
+  if (!r) return { stops: LEGACY_STOPS.slice() };
+  if (!Array.isArray(r)) return { stops: r.stops.slice() };
+  const [lo, top, step] = r;
+  let hi = top;
+  const cap = MAX_TOTAL[model];
+  const extra = Number(inputSeconds);
+  // PixAI's form: floor(cap - raw reference seconds + 0.25) -- gen_params.video_output_top.
+  if (cap && isFinite(extra) && extra > 0) hi = Math.max(lo, Math.min(top, Math.floor(cap - extra + TOTAL_SLACK)));
+  return { lo, hi, step };
+}
+export function rangeBottom(r) { return r.stops ? r.stops[0] : r.lo; }
+export function rangeTop(r) { return r.stops ? r.stops[r.stops.length - 1] : r.hi; }
+// "5–30 s", or "5 or 10 s" for stops (the board's words).
+export function rangeText(r) {
+  if (!r.stops) return r.lo + "–" + r.hi + " s";
+  const st = r.stops;
+  return (st.length > 1 ? st.slice(0, -1).join(", ") + " or " + st[st.length - 1] : String(st[0])) + " s";
+}
+export function rangeFits(r, d) {
+  d = Number(d);
+  if (r.stops) return r.stops.indexOf(d) >= 0;
+  return Number.isInteger(d) && d >= r.lo && d <= r.hi;
+}
+export function durationFits(model, d, inputSeconds) { return rangeFits(durationRange(model, inputSeconds), d); }
+// A length the engine takes: clamped into the range (whole seconds), or the nearest stop (a tie
+// goes to the shorter one). Not a number reads as the engine's shortest.
+export function clampDuration(model, d, inputSeconds) {
+  const r = durationRange(model, inputSeconds);
+  d = Number(d);
+  if (!isFinite(d)) return rangeBottom(r);
+  if (r.stops) return r.stops.reduce((best, v) => (Math.abs(v - d) < Math.abs(best - d) ? v : best));
+  return Math.min(r.hi, Math.max(r.lo, Math.round(d)));
 }
 
 // Per-engine fields, mirroring moonglade_backup.VIDEO_NO_NEGATIVE_MODELS / VIDEO_NO_CAMERA_MODELS:
@@ -130,6 +198,9 @@ export function durationAllowed(model, d) {
 // disabled there, and buildPayload sends '' / 'unset' -- typed text stays in the box, unsent.
 // Absent => both taken (v4.0.1 with a negative is on the wire and rendered).
 export const MODEL_FIELDS = {
+  // V4.2's panel has no camera and no negative prompt (PROBE_2026-12-11 2).
+  "v4.2": { negative: false, camera: false },
+  "v4.2.1": { negative: false, camera: false },
   "tbkv1.0": { negative: false, camera: false },
   "tbkv1.0.1": { negative: false, camera: false },
 };
@@ -143,6 +214,9 @@ export function modelTakes(model, field) {
 // 3 videos, 1 audio slot). A video cap of 0 HOLDS the video refs (never deletes them) and keeps
 // them out of the payload; the server refuses them on such an engine as a backstop.
 export const MODEL_REFCAPS = {
+  // V4.2: 6 images, 2 videos, 2 audios as the site offers them (the server allows 10/5/5).
+  "v4.2": { images: 6, videos: 2, audios: 2 },
+  "v4.2.1": { images: 6, videos: 2, audios: 2 },
   "tbkv1.0": { images: 6, videos: 0, audios: 3 },
   "tbkv1.0.1": { images: 6, videos: 0, audios: 3 },
 };
@@ -186,34 +260,53 @@ export const AUDIO_LANGS = [
 // VIDEO_RATIO_MODELS: the Tsubaki pair, Multi-Reference only, PixAI's own set and order.
 // "adaptive" is Auto -- PixAI infers the frame from the references, and nothing is sent.
 export const VIDEO_RATIOS = ["adaptive", "1:1", "2:3", "3:2", "3:4", "4:3", "9:16", "16:9", "21:9"];
-export const RATIO_MODELS = { "tbkv1.0": true, "tbkv1.0.1": true };
+export const RATIO_MODELS = { "tbkv1.0": true, "tbkv1.0.1": true, "v4.2": true, "v4.2.1": true };
+// An engine's own ratio list where it is not all of VIDEO_RATIOS: V4.2 offers 7 of the 9
+// (PROBE_2026-12-11 2: adaptive, 21:9, 16:9, 4:3, 1:1, 3:4, 9:16), kept in VIDEO_RATIOS' order.
+const MODEL_RATIOS = {
+  "v4.2": ["adaptive", "1:1", "3:4", "4:3", "9:16", "16:9", "21:9"],
+  "v4.2.1": ["adaptive", "1:1", "3:4", "4:3", "9:16", "16:9", "21:9"],
+};
+export function ratiosFor(model) { return MODEL_RATIOS[model] || VIDEO_RATIOS; }
+
+// QUALITY, Basic | Professional (3.24, DESIGN_3.24 3.3). The drawer opens on the owner's saved
+// choice -- one choice, kept when he switches engine (board, "Already settled") -- else the
+// engine's own default: Basic on V4.2 and V4.2 Lite, Professional on the rest (today's). The
+// choice lives in the account's prefs store (/api/account/prefs) under VIDEO_PREFS_KEY, the same
+// store and shape the Generate dock keeps its settings in (genPrefs.js, key gen.image). The
+// Loom keeps its own rule (the project's draft flag) and states quality in every prefill.
+export const VIDEO_PREFS_KEY = "gen.video";
+export const QUALITIES = ["basic", "professional"];
+const BASIC_FIRST = ["v4.2", "v4.2.1"];
+export const defaultQuality = (model) => (BASIC_FIRST.indexOf(model) >= 0 ? "basic" : "professional");
+// The saved choice read back from the store, checked: anything else is no choice ("").
+export const savedQuality = (v) => (v && typeof v === "object" && !Array.isArray(v) && QUALITIES.indexOf(v.quality) >= 0 ? v.quality : "");
+export const openingQuality = (saved, model) => (QUALITIES.indexOf(saved) >= 0 ? saved : defaultQuality(model));
 export const ratioLabel = (r) => (r === "adaptive" || !r ? "Auto" : r);
-// Offered only where the server can send it: a Tsubaki engine in Multi-Reference.
-export function ratioOffered(s) { return !!(s && s.mode === "r2v" && RATIO_MODELS[s.model]); }
-// What the payload carries: the pick, when it is offered and not Auto; else "" (key absent).
+// Offered only where the server can send it: a ratio engine in Multi-Reference.
+// A template that does not leave the ratio to the owner hides it (C5 userSettings).
+export function ratioOffered(s) {
+  return !!(s && s.mode === "r2v" && RATIO_MODELS[s.model] && (!s.template || templateLetsSet(s.template, "aspectRatio")));
+}
+// The audio switch is the owner's unless a template locks it (C5 userSettings).
+export function audioOffered(s) { return !(s && s.template) || templateLetsSet(s.template, "audio"); }
+// What the payload carries: the pick, when it is offered, this engine has it and it is not
+// Auto; else "" (key absent).
 export function ratioForPayload(s) {
   const r = s && s.ratio;
-  return ratioOffered(s) && r && r !== "adaptive" && VIDEO_RATIOS.indexOf(r) >= 0 ? r : "";
+  return ratioOffered(s) && r && r !== "adaptive" && ratiosFor(s.model).indexOf(r) >= 0 ? r : "";
 }
 
-// Matches the server's VIDEO_DURATIONS / _snap_video_duration -- prefill() snaps to the nearest
-// so an out-of-range shot duration (a hand-typed "8") never lands the <select> on a value with
-// no matching <option>, which resolves to "" and silently submits duration:0.
-export const DURATIONS = [5, 6, 10, 15];
-// `model` (optional) snaps onto that engine's own set -- 6 -> 5 on a Tsubaki engine -- the same
-// rule as the server's _snap_video_duration(d, model). Omitted, the shared four as before.
-export function snapDuration(d, model) {
-  d = Number(d);
-  if (!isFinite(d)) return 5;
-  const set = model ? durationsFor(model) : DURATIONS;
-  return set.reduce((best, v) => (Math.abs(v - d) < Math.abs(best - d) ? v : best));
-}
-
-// A slot item: {media_id, thumb, is_nsfw}. Accepts either media_id or the mid alias, and fills a
-// default /thumbs/<id>.jpg when no thumb is given (a prefilled slot may carry a local data-URL).
+// A slot item: {media_id, thumb, is_nsfw[, duration]}. Accepts either media_id or the mid alias,
+// and fills a default /thumbs/<id>.jpg when no thumb is given (a prefilled slot may carry a local
+// data-URL). A video's seconds ride along when the host knows them (V4.2 counts them against
+// its 30 s total -- inputSeconds); never sent, the payload carries media ids only.
 export function refItem(r) {
   const mid = String(r.media_id || r.mid);
-  return { media_id: mid, thumb: r.thumb || ("/thumbs/" + mid + ".jpg"), is_nsfw: !!r.is_nsfw };
+  const out = { media_id: mid, thumb: r.thumb || ("/thumbs/" + mid + ".jpg"), is_nsfw: !!r.is_nsfw };
+  const d = Number(r.duration != null ? r.duration : r.video_duration);
+  if (isFinite(d) && d > 0) out.duration = d;
+  return out;
 }
 
 /* ---- PURE spend-critical state transitions -------------------------------------------------
@@ -300,22 +393,135 @@ const NO_VIDEO_REFS_NOTE = " takes no video references.";
 
 // Where a (mode, duration) lands on an engine: the mode it supports (the LAST supported one when
 // it lacks this one, as the DC picks it -- V3.2 from Multi-Reference lands on First & Last), and
-// the duration clamped to its cap, then snapped onto its own set. Pure, and the ONE copy of that
+// the duration clamped into its range (durationRange; `inputSeconds` is the reference video
+// seconds a V4.2 total counts -- see inputSeconds). Pure, and the ONE copy of that
 // rule: applyModelGating below applies it to the drawer's state, and the Loom computes a shot's
 // mode/duration from it (issue #90, C5) so a card prices and sends what the drawer would show.
 // `mode` is a drawer vmode in any case ("R2V" reads as "r2v"); out is always lowercase. Anything
 // that is not i2v/flf (V2V, blank) is a mode no engine lists, so it lands on the engine's last
 // one -- r2v where the engine has it -- which is exactly drawerModeFor's collapse followed by
 // gating, so a raw card mode and its drawer mode give the same answer.
-export function gatedShot(mode, duration, model) {
+export function gatedShot(mode, duration, model, inputSeconds) {
   const allowed = MODEL_VMODES[model] || ["i2v", "flf", "r2v"];
   const want = String(mode == null ? "" : mode).toLowerCase();
   const m = allowed.indexOf(want) === -1 ? allowed[allowed.length - 1] : want;
-  let d = duration;
-  const maxDur = MODEL_MAXDUR[model] || 10;
-  if (d > maxDur) d = maxDur;
-  if (!durationAllowed(model, d)) d = snapDuration(d, model);
+  const d = durationFits(model, duration, inputSeconds) ? Number(duration) : clampDuration(model, duration, inputSeconds);
   return { mode: m, duration: d };
+}
+
+/* ---- VIDEO TEMPLATES (3.24, DESIGN_3.24 5; board 2A) -----------------------------------------
+   A template is one of PixAI's recipes, read from GET /api/video/catalog (contract C2):
+   {toolId, recipeId, name, engine, engineLabel, membershipTier, art, prompt, slots, clipSeconds},
+   each slot {kind: text|image|video|setting, owner: user|pixai, duration}. The slots drive the
+   drawer, never one fixed layout (review 8): an image the owner fills is a slot box ("Your
+   picture"); a clip, a picture or the prompt PixAI fills is shown, fixed, with no remove; the
+   owner's setting is the length. A slot this table does not know hides the template, and so does
+   an engine the picker does not offer. */
+// The role of a slot, by its kind (the owner only splits an image or a text). C5 adds the kinds
+// PixAI's publicSlots name: duration (the slider's start), aspectRatio and audio (the owner's
+// settings); C2's "setting" is the length too.
+export function templateSlotRole(slot) {
+  const kind = String((slot && slot.kind) || "");
+  const owner = String((slot && slot.owner) || "").toLowerCase();
+  if (kind === "image") return owner === "pixai" ? "pixai-picture" : "picture";
+  if (kind === "video") return "clip";
+  if (kind === "text") return owner === "user" ? "own-prompt" : "prompt";
+  if (kind === "setting" || kind === "duration") return "length";
+  if (kind === "aspectRatio") return "ratio";
+  if (kind === "audio") return "audio";
+  return "";
+}
+export function templateUsable(t, now) {
+  if (!t || !t.toolId || !t.recipeId || !t.engine) return false;
+  if (!pickerModels(now).some((m) => m.value === t.engine)) return false;
+  const slots = Array.isArray(t.slots) ? t.slots : [];
+  return slots.every((sl) => !!templateSlotRole(sl));
+}
+// "open-the-door" -> "Open the door" (the board's labels until PixAI's English names are read).
+export function templateWords(toolId) {
+  const w = String(toolId || "").split("-").filter(Boolean);
+  return w.map((x, i) => (i ? x : x.charAt(0).toUpperCase() + x.slice(1))).join(" ");
+}
+// The templates a catalog answer offers, usable ones only, in its order, each with a name.
+export function catalogTemplates(catalog, now) {
+  const ts = catalog && Array.isArray(catalog.templates) ? catalog.templates : [];
+  return ts.filter((t) => templateUsable(t, now)).map((t) => ({ ...t, name: t.name || templateWords(t.toolId) }));
+}
+// The template's slots by role, in its own order.
+export function templateSlots(t) {
+  return (t && Array.isArray(t.slots) ? t.slots : []).map((sl) => ({ role: templateSlotRole(sl),
+    duration: Number(sl && sl.duration) > 0 ? Number(sl.duration) : null }));
+}
+export function templatePictureCount(t) { return templateSlots(t).filter((x) => x.role === "picture").length; }
+export function templateHasPixaiPrompt(t) { return templateSlots(t).some((x) => x.role === "prompt"); }
+// The seconds of the clips PixAI's recipe adds, each 15 when it names none -- as PixAI's own
+// pricing counts them (recipePricingContribution, DESIGN_3.24 5.3).
+export function templateClipSeconds(t) {
+  if (t && t.clipSeconds != null && isFinite(Number(t.clipSeconds))) return Math.max(0, Number(t.clipSeconds));
+  return templateSlots(t).filter((x) => x.role === "clip").reduce((n, x) => n + (x.duration != null ? x.duration : 15), 0);
+}
+// The owner's settings a template leaves live (C5 userSettings: "aspectRatio", "audio"); the
+// others are hidden or locked while it is on. No list = both live.
+export function templateLetsSet(t, kind) {
+  if (!t) return true;
+  return Array.isArray(t.userSettings) ? t.userSettings.indexOf(kind) >= 0 : true;
+}
+// What a send carries for the template (contract C3/C5): its two ids, never the fill values --
+// the server fills the body from its own catalog.
+export function templatePayload(t) { return { recipe_id: String(t.recipeId), tool_id: String(t.toolId) }; }
+
+// The reference video seconds an output on `model` shares its total with: the template's clips,
+// plus the owner's own video references that go out on that engine whose seconds are known
+// (an unknown one is the server's to refuse -- DESIGN_3.24 3.2). Only Multi-Reference sends
+// video references. 0 on an engine with no total rule.
+export function inputSeconds(s, model) {
+  const m = model || (s && s.model);
+  if (!s || !MAX_TOTAL[m]) return 0;
+  if (s.template) return templateClipSeconds(s.template);
+  if (s.mode !== "r2v") return 0;
+  return (s.vidSlots || []).filter((x) => x && x.media_id).slice(0, refCap(m, "videos"))
+    .reduce((n, x) => n + (Number(x.duration) > 0 ? Number(x.duration) : 0), 0);
+}
+
+// Picking a template (or the one already on: that removes it). The drawer as it was is kept,
+// once, so Remove puts back the engine, the shot mode, the length and the slots; the prompt box is never
+// touched (the drawer shows the template's prompt in its place). The engine is the template's,
+// the shot mode Multi-reference, the owner's first picture carries into "Your picture", and his
+// video and audio references are not sent beside a recipe (one recipe, alone -- DESIGN_3.24
+// 5.4). Length and Basic / Professional stay his; gating clamps the length to the template's
+// range. Mutates s.
+export function applyTemplate(s, t, now) {
+  if (!t) return removeTemplate(s, now);
+  if (s.template && s.template.toolId === t.toolId) return removeTemplate(s, now);
+  if (!s.template) {
+    s.preTemplate = { model: s.model, mode: s.mode, duration: s.duration, slots: (s.slots || []).slice(),
+      imgSlots: (s.imgSlots || []).slice(), vidSlots: (s.vidSlots || []).slice(), audSlot: s.audSlot || null };
+  }
+  const first = (primaryBank(s) || []).find((x) => x && x.media_id) || null;
+  s.template = t;
+  s.model = t.engine;
+  s.mode = "r2v";
+  const n = Math.max(1, templatePictureCount(t));
+  s.imgSlots = [first].concat(Array(n - 1).fill(null));
+  s.vidSlots = [null];
+  s.audSlot = null;
+  s.modeNote = "";
+  // The slider starts at the template's own length (C5 defaultSeconds); gating clamps it into
+  // the template's range (V4.2: 30 - the clip's seconds).
+  if (t.defaultSeconds != null && isFinite(Number(t.defaultSeconds))) s.duration = Math.round(Number(t.defaultSeconds));
+  applyModelGating(s, false, now);
+}
+export function removeTemplate(s, now) {
+  const was = s.preTemplate;
+  s.template = null;
+  s.preTemplate = null;
+  if (was) {
+    s.model = was.model; s.mode = was.mode; s.slots = was.slots; s.imgSlots = was.imgSlots;
+    if (was.duration != null) s.duration = was.duration;
+    s.vidSlots = was.vidSlots; s.audSlot = was.audSlot;
+  }
+  s.modeNote = "";
+  applyModelGating(s, false, now);
 }
 
 // Dims modes a model doesn't support (MODEL_VMODES) + switches off an invalid one; clamps
@@ -328,7 +534,9 @@ export function gatedShot(mode, duration, model) {
 // never carried into it.
 export function applyModelGating(s, userDriven, now) {
   if (modelRetired(s.model, now)) s.model = DEFAULT_MODEL;   // safety net: a retired engine is never priced or sent
-  const g = gatedShot(s.mode, s.duration, s.model);
+  // A template holds the engine and the shot mode (DESIGN_3.24 5.2): nothing moves them off.
+  if (s.template) { s.model = s.template.engine; s.mode = "r2v"; }
+  const g = gatedShot(s.mode, s.duration, s.model, inputSeconds(s));
   if (g.mode !== s.mode) {
     const from = s.mode, to = g.mode;
     applyMode(s, to, userDriven);
@@ -343,10 +551,10 @@ export function applyModelGating(s, userDriven, now) {
   // through to this after the mode switch. An earlier `return` right after applyMode() skipped it,
   // so switching from a V4.0/15s state to a 10s-cap engine (its mode ALSO unsupported, e.g.
   // r2v->i2v) left duration:15 in the priced + submitted payload. That is a real spend-path
-  // divergence (the MODEL_MAXDUR comment cites ~84,000 credits for a V2.7 15s clip).
-  // ...and onto the engine's own duration set (6 s on a Tsubaki engine -> 5 s), for the same
-  // reason: the priced + submitted payload must carry a length this engine takes. The server
-  // snaps identically, so this only keeps the quote honest about it. Both are gatedShot's.
+  // divergence (~84,000 credits for a V2.7 15s clip, before 3.24).
+  // Since 3.24 it is the engine's range (durationRange): the priced + submitted payload must
+  // carry a length this engine takes, a V4.2 total included. The server clamps identically, so
+  // this only keeps the quote honest about it. It is gatedShot's.
   if (g.duration !== s.duration) s.duration = g.duration;
   // An engine that takes NO video references (Tsubaki: 0) HOLDS them -- the bank keeps every
   // pick, buildPayload leaves them out, and the note says so. Never deleted: switch back to an
@@ -395,6 +603,10 @@ export function applySetRefs(s, refs) {
 // could only ever be the stale one.
 export function applyPrefill(s, o) {
   o = o || {};
+  // A template belongs to its shot: a new shot drops it (its prefill sets the engine, the mode
+  // and the banks itself), the same shot keeps it, and a prefill that names one (or null)
+  // decides. Dropped without putting the pre-template drawer back -- this prefill is the drawer.
+  if (o.template !== undefined || !o.same_shot) { s.template = null; s.preTemplate = null; }
   const note = s.modeNote || "";
   const keptNote = (o.same_shot && note.indexOf(NO_VIDEO_REFS_NOTE) < 0) ? note : "";
   s.modeNote = "";
@@ -406,7 +618,8 @@ export function applyPrefill(s, o) {
     s.model = o.video_model;
     if (modelRetired(s.model, o.now)) { const gone = s.model; s.model = DEFAULT_MODEL; s.modeNote = retiredNote(gone); }
   }
-  if (o.duration != null) s.duration = snapDuration(o.duration);
+  // Any length; the gate below clamps it into the engine's range (whole seconds).
+  if (o.duration != null && isFinite(Number(o.duration))) s.duration = Math.round(Number(o.duration));
   if (o.quality != null) s.quality = o.quality;
   if (o.is_private != null) s.channel = o.is_private ? "enhanced" : "normal";
   if (o.audio != null) s.audioGen = !!o.audio;
@@ -436,19 +649,26 @@ export function applyPrefill(s, o) {
   // never filled from the r2v bank (the M27 rule): the gated drawer asks for a frame instead.
   if (imgList && s.mode === "r2v") s.slots = [null];
   if (keptNote) s.modeNote = keptNote;   // before the gate: a note it raises about these banks wins
+  if (o.template && o.template.toolId && o.template.engine) applyTemplate(s, o.template, o.now);
   applyModelGating(s);   // gate LAST, after refs/mode settle
   return { setPrompt: (o.prompt != null) ? o.prompt : null };
 }
 
 // The submit/price payload. promptText is passed in (it comes from the contenteditable). Pure.
 export function buildPayload(s, promptText) {
-  const images = primaryBank(s).filter((x) => x && x.media_id).map((x) => x.media_id);
+  // A template send (contract C3): Multi-reference on the template's engine, the owner's
+  // picture(s), no video or audio references of his own beside the recipe, and the prompt
+  // PixAI's recipe supplies when it supplies one (the box shows it read-only).
+  const t = s.template || null;
+  if (t) promptText = templateHasPixaiPrompt(t) ? (t.prompt || "") : promptText;
+  let images = primaryBank(s).filter((x) => x && x.media_id).map((x) => x.media_id);
+  if (t) images = images.slice(0, Math.max(1, templatePictureCount(t)));
   // Held video refs past the engine's cap (all of them on a Tsubaki engine) stay in the bank
   // and out of the payload -- what is priced is what is sent.
-  const video_refs = s.mode === "r2v"
+  const video_refs = (s.mode === "r2v" && !t)
     ? s.vidSlots.filter((x) => x && x.media_id).map((x) => x.media_id).slice(0, refCap(s.model, "videos"))
     : [];
-  const audio_refs = (s.mode === "r2v" && s.audSlot && s.audSlot.media_id) ? [s.audSlot.media_id] : [];
+  const audio_refs = (s.mode === "r2v" && !t && s.audSlot && s.audSlot.media_id) ? [s.audSlot.media_id] : [];
   const ratio = ratioForPayload(s);
   return {
     mode: s.mode.toUpperCase(),
@@ -458,7 +678,8 @@ export function buildPayload(s, promptText) {
     negative: modelTakes(s.model, "negative") ? (s.negative || "").trim() : "",
     images, video_refs, audio_refs,
     duration: +s.duration,
-    audio: s.audioGen,
+    // Off while a template locks the audio setting (the switch is disabled there).
+    audio: audioOffered(s) ? s.audioGen : false,
     video_model: s.model,
     camera_movement: (s.mode !== "r2v" ? (modelTakes(s.model, "camera") ? s.camera : "unset") : ""),
     quality: s.quality,
@@ -472,6 +693,9 @@ export function buildPayload(s, promptText) {
     // The Tsubaki Multi-Reference aspect ratio -> referenceVideo.ratio. Only when offered and
     // not Auto; ABSENT otherwise, so every other video payload is byte-identical to before.
     ...(ratio ? { ratio } : {}),
+    // The template, when one is on (contract C3); absent otherwise, so every other payload is
+    // byte-identical to before.
+    ...(t ? { template: templatePayload(t) } : {}),
   };
 }
 

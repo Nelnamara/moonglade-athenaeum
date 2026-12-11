@@ -236,36 +236,25 @@ def test_a_definite_refusal_is_refused_and_frees_the_shot(rig):
     assert rig["cli"].post("/api/loom/generate", json=_body(submit_id="s2")).get_json()["task_id"]
 
 
-def test_the_invalid_media_id_fallback_is_journalled(rig):
-    """Open call 5 (kept, owner-confirmed): after a synchronous invalid_media_id GraphQL refusal
-    the route submits ONE more time. A refusal creates nothing, so that is not a re-send of a
-    render that may exist -- but it is a second attempt, and the journal must say so."""
-    calls = []
-
-    def _refuse_once(params):
-        calls.append(1)
-        if len(calls) == 1:
-            raise core.graphql_error("invalid_media_id", code="BAD_REQUEST")
-        return "task-after-fallback"
-    rig["behaviour"] = _refuse_once
+def test_a_refused_render_is_never_sent_a_second_time(rig):
+    """DESIGN_3.24 2.5 (mutation 4): the invalid_media_id re-upload fallback is gone. A
+    definite refusal comes back after exactly ONE send, the shot is journalled refused (free
+    for the owner's next Render), and no journal entry carries a `fallback` mark."""
+    rig["behaviour"] = lambda params: (_ for _ in ()).throw(
+        core.graphql_error("invalid_media_id", code="BAD_REQUEST"))
     r = rig["cli"].post("/api/loom/generate", json=_body(submit_id="sF")).get_json()
-    assert r["task_id"] == "task-after-fallback"
-    assert len(rig["submits"]) == 2, "exactly two submits: the refused passthrough and the fallback"
-    st = rig["cli"].get("/api/loom/submit-status?submit_id=sF").get_json()
-    assert st == {"state": "submitted", "task_id": "task-after-fallback"}
+    assert len(rig["submits"]) == 1, "a refused render is sent once, never re-sent"
+    assert r["state"] == "refused" and not r.get("unclear")
     jf = _paths.loom_root(rig["tmp"]) / "_submits" / (_account_key(_TEST_USERNAME) + ".jsonl")
     entry = {}
     for ln in jf.read_text(encoding="utf-8").splitlines():
         rec = json.loads(ln)
         if rec.get("submit_id") == "sF":
             entry.update({k: v for k, v in rec.items() if v is not None})
-    assert entry.get("fallback") == "invalid_media_id", "the journal entry carries the fallback mark"
-    assert entry.get("state") == "submitted"
-    # A refusal that is NOT an invalid media id is never retried.
-    rig["submits"].clear()
-    rig["behaviour"] = lambda params: (_ for _ in ()).throw(core.graphql_error("INSUFFICIENT_BALANCE", code="INSUFFICIENT_BALANCE"))
-    r2 = rig["cli"].post("/api/loom/generate", json=_body(submit_id="sG", card="c2")).get_json()
-    assert r2["state"] == "refused" and len(rig["submits"]) == 1
+    assert "fallback" not in entry and entry.get("state") == "refused"
+    rig["behaviour"] = None
+    assert rig["cli"].post("/api/loom/generate", json=_body(submit_id="sF2")).get_json()["task_id"], \
+        "nothing exists, so the shot is free for the owner's next Render"
 
 
 def test_a_partial_success_naming_invalid_media_id_is_never_submitted_again(rig):
@@ -286,30 +275,6 @@ def test_a_partial_success_naming_invalid_media_id_is_never_submitted_again(rig)
     assert rig["cli"].post("/api/loom/generate", json=_body(submit_id="sP2")).status_code == 409, \
         "the shot stays held while the first render may exist"
     assert len(rig["submits"]) == 1
-
-
-def test_a_fallback_that_fails_before_its_send_is_not_sent(rig, monkeypatch):
-    """Spend review N1. The passthrough is definitely refused (nothing created), then the
-    fallback fails before its own mutation. The first attempt's on_send used to leave "sent"
-    set, so the shot was journalled may_have_started and held for 6 h over a render that was
-    never created."""
-    rig["behaviour"] = lambda params: (_ for _ in ()).throw(core.graphql_error("invalid_media_id", code="BAD_REQUEST"))
-    real_build = gen_road_mod.build_request
-    calls = []
-
-    def _build_then_fail(payload, *a, **k):
-        calls.append(1)
-        if len(calls) >= 2:
-            raise ConnectionError("frame upload dropped")
-        return real_build(payload, *a, **k)
-    monkeypatch.setattr(gen_road_mod, "build_request", _build_then_fail)
-    r = rig["cli"].post("/api/loom/generate", json=_body(submit_id="sN1")).get_json()
-    assert len(rig["submits"]) == 1, "only the refused passthrough reached the mutation"
-    assert r["state"] == "not_sent" and not r.get("unclear")
-    rig["behaviour"] = None
-    monkeypatch.setattr(gen_road_mod, "build_request", real_build)
-    assert rig["cli"].post("/api/loom/generate", json=_body(submit_id="sN1b")).get_json()["task_id"], \
-        "nothing exists, so the shot is free for the owner's next Render"
 
 
 def test_a_failure_before_the_mutation_is_not_sent(rig, monkeypatch):

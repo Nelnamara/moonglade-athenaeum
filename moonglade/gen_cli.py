@@ -117,7 +117,7 @@ def run_generate(args):
     """Create images via PixAI (createGenerationTask), poll to completion, download
     the results into the backup, and catalog them as source='api'. GUARDED: without
     --confirm it only prints a preview (spends no credits). Submits through
-    submit_generation() (and so through gql_mutate) + the shared session/download/
+    submit_generation() (and so through the create door) + the shared session/download/
     catalog plumbing.
 
     A task recovered by --task-id that turns out to have VIDEO outputs is collected as
@@ -733,7 +733,7 @@ def _i2v_cli_unsent_notes(args):
 
 
 def run_generate_video(args):
-    """Create an image-to-video clip via PixAI (createGenerationTask + i2vPro params),
+    """Create an image-to-video clip via PixAI (POST /v2/task/create + i2vPro, the door),
     poll to completion, download the mp4 into videos/, and catalog it (source='api',
     is_video='1'). GUARDED: without --confirm it only PREVIEWS (spends nothing). Video
     is expensive (~27.5k credits for a 5s V4.0 clip), so the preview shouts the cost.
@@ -749,18 +749,22 @@ def run_generate_video(args):
         _gen_params.refuse_unusable_sources(
             [getattr(args, "image", ""), getattr(args, "tail", "")], "video",
             _gen_params.catalog_source_format(out))
+    # The length is checked (refused, never snapped: a typed number is a request) inside the
+    # builder, before the preview and before any network call (DESIGN_3.24 3.2, 4).
     params = _gen_params._gen_video_parameters(args)
     if not existing_task:
         _gen_params.check_params_retired(params)      # a raw --params-json skips the builder's check
-    # 3.22 S3-video-wire (DESIGN_3.22 2.4 rule 2, V12): the road-aware wire step before the
-    # preview and the card check. Video stays on GraphQL (owner, 2026-11-19), where it returns
-    # the params unchanged, byte for byte.
+    # The wire step (DESIGN_3.22 2.4 rule 2, V12) before the preview and the card check: the
+    # door kind `video` (/v2/task/create), the same as the web road's First frame.
     params = _gen_params.to_wire("video", params)
 
     if not existing_task and not getattr(args, "confirm", False):
         i2v = params.get("i2vPro") or {}
-        print("=== PixAI createGenerationTask -- VIDEO (PREVIEW, no credits spent) ===")
-        print(json.dumps({"parameters": params}, indent=2))
+        # The door's own final check on the preview (3.22 review F10): what --confirm would
+        # refuse is refused here, before anything is printed as sendable.
+        final = _gen_params.preview_wire("video", params)
+        print("=== PixAI POST /v2/task/create -- VIDEO (PREVIEW, no credits spent) ===")
+        print(json.dumps(final, indent=2))
         print("\n*** VIDEO GENERATION IS EXPENSIVE ***")
         print("  model={}  mode={}  duration={}s{}{}".format(
             i2v.get("model"), i2v.get("mode"), i2v.get("duration"),
@@ -796,9 +800,9 @@ def run_generate_video(args):
         from moonglade import pixai_client as _pixai_client
         create_client = _pixai_client._client_of(session).for_create()
         _cards._apply_kaisuuken(create_client, params, args)
-        # gql_mutate, never gql_adhoc: a re-POSTed createGenerationTask is a second
-        # (expensive) video and a second charge -- see gql_mutate's docstring.
-        task_id = _gen_road._cli_create_once(create_client, params)
+        # THE create door (DESIGN_3.24 2.6): one POST, never retried, its unknown outcome
+        # said plainly (SendOutcomeUnclear).
+        task_id = _gen_road._cli_door_once(create_client, "video", params)
         print("  task id:", task_id)
         _cards._bump_card_use(params)
         _task_reads._poll_task_status(session, task_id, getattr(args, "poll_timeout", 600),
@@ -848,8 +852,8 @@ def _resolve_refs(session, items, media_type="IMAGE"):
 
 
 def run_reference_video(args):
-    """Create a REFERENCE video (multi-image/video/audio reference) via createGenerationTask
-    + a `referenceVideo` block. Refs (--ref-image/--ref-video/--ref-audio) are catalog
+    """Create a REFERENCE video (multi-image/video/audio reference) via the create door's
+    `refvideo` kind (POST /v2/reference-video/create, the flat body). Refs (--ref-image/--ref-video/--ref-audio) are catalog
     media_ids OR local files (auto-uploaded on --confirm); reference them in --prompt as
     @image1/@video1/@audio1. Preview-only unless --confirm. Downloads + catalogs the mp4.
     --task-id recovers an existing reference-video task for free."""
@@ -877,8 +881,12 @@ def run_reference_video(args):
     ratio = (getattr(args, "video_ratio", "") or "").strip()
     if not existing_task and not override:
         # Before any upload: an engine that takes no video references refuses them here,
-        # not after _resolve_refs has already uploaded the local files.
-        _gen_params._check_video_ref_caps(vmodel, vids)
+        # not after _resolve_refs has already uploaded the local files. The length is
+        # refused, never snapped (DESIGN_3.24 3.2), before any network call.
+        _gen_params._check_video_ref_caps(vmodel, vids, imgs, auds)
+        duration = _gen_params.check_video_duration(vmodel, getattr(args, "duration", 5) or 5)
+    else:
+        duration = 5
 
     # Each --ref-video's real length (SCOPE_2026-09-26 V5), read ONCE from the SOURCES --
     # a local file is measured directly, a media id through the same lookup the gallery's
@@ -896,15 +904,14 @@ def run_reference_video(args):
 
     def _build(img_ids, vid_ids, aud_ids):
         # Duration: default 5 (matches the argparse flag + the i2v sibling -- was 15 here,
-        # a real 3x cost divergence, B10), snapped to PixAI's allowed lengths before use
-        # for either preview or submit, same as the i2v CLI path (B9). No model_id: the
-        # builder sends THIS engine's own id (it used to send v4.0.1's for every engine).
-        # 3.22 S3-video-wire: the road-aware wire step on every build, so the preview, the
-        # card check and the send see one shape (GraphQL road: returned unchanged, byte for byte).
+        # a real 3x cost divergence, B10), checked against the engine's range above (refused,
+        # not snapped). No priority, no modelId: the flat reference-video route has neither
+        # (DESIGN_3.24 2.3). The wire step on every build, so the preview, the card check and
+        # the send see one shape.
         return _gen_params.to_wire("refvideo", _gen_params.build_reference_video_parameters(
             prompt, image_media_ids=img_ids, video_media_ids=vid_ids, audio_media_ids=aud_ids,
             model=vmodel,
-            duration=_gen_params._snap_video_duration(getattr(args, "duration", 5) or 5, vmodel),
+            duration=duration,
             mode=getattr(args, "vmode", None) or "professional",
             generate_audio=bool(getattr(args, "audio", False)),
             audio_language=getattr(args, "audio_language", None) or "english",
@@ -915,22 +922,26 @@ def run_reference_video(args):
         if in_unknown:
             print("  note: " + _gen_params.INPUT_VIDEO_UNKNOWN_WHY + " (inputVideoDurations sent as []).")
         if ratio and vmodel not in _gen_params.VIDEO_RATIO_MODELS:
-            print("  note: --video-ratio is only sent to the Tsubaki video engines ({}); "
+            print("  note: --video-ratio is only sent to the engines that take one ({}); "
                   "not sent for {}.".format(", ".join(_gen_params.VIDEO_RATIO_MODELS), vmodel))
 
     # PREVIEW: no upload, no submit. Local files shown as placeholders.
     if not existing_task and not getattr(args, "confirm", False):
-        print("=== PixAI createGenerationTask -- REFERENCE VIDEO (PREVIEW, no credits spent) ===")
+        print("=== PixAI POST /v2/reference-video/create -- REFERENCE VIDEO (PREVIEW, no "
+              "credits spent) ===")
         if override:
-            print(json.dumps({"parameters": json.loads(override)}, indent=2))
+            # --params-json: the wire step and the door's own check, as --confirm runs them
+            # (the template gate included).
+            prev = _gen_params.to_wire("refvideo", json.loads(override))
+            print(json.dumps(_gen_params.preview_wire("refvideo", prev), indent=2))
         else:
             ph = lambda lst: [("<upload:{}>".format(s) if _gen_params._is_local_source(s) else s) for s in lst]
             prev = _build(ph(imgs), ph(vids), ph(auds))
-            print(json.dumps({"parameters": prev}, indent=2))
+            print(json.dumps(_gen_params.preview_wire("refvideo", prev), indent=2))
             _notes()
             _cards._preview_card_note(args, prev)
-        print("\n*** REFERENCE VIDEO IS EXPENSIVE *** (a 15s clip uses 3 V4.0 cards). "
-              "Re-run with --confirm to submit.")
+        print("\n*** REFERENCE VIDEO IS EXPENSIVE *** (PixAI decides how many tickets a clip "
+              "takes). Re-run with --confirm to submit.")
         return {"submitted": False}
 
     out.mkdir(parents=True, exist_ok=True)
@@ -960,8 +971,9 @@ def run_reference_video(args):
         from moonglade import pixai_client as _pixai_client
         create_client = _pixai_client._client_of(session).for_create()
         _cards._apply_kaisuuken(create_client, params, args)
-        # gql_mutate, never gql_adhoc -- a re-POST here is a second charge.
-        task_id = _gen_road._cli_create_once(create_client, params)
+        # THE create door (DESIGN_3.24 2.6): one POST, never retried -- a re-POST is a second
+        # charge.
+        task_id = _gen_road._cli_door_once(create_client, "refvideo", params)
         print("  task id:", task_id)
         _cards._bump_card_use(params)
         _task_reads._poll_task_status(session, task_id, getattr(args, "poll_timeout", 600), interval=5,

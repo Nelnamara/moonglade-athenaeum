@@ -27,7 +27,7 @@ import {
   // Issue #90: the shot's own engine, the mode it is sent in, the thumbs its payload resolves,
   // the refusal for a shot its engine can't take, what a new shot inherits, and "Use these
   // settings for every shot".
-  engineOf, engineLabel, gatedEntry, shotThumbIds, shotSendProblem,
+  engineOf, engineLabel, gatedEntry, shotThumbIds, shotSendProblem, shotTemplate, renderingLine,
   inheritedShotSettings, inheritSourceCard, applySettingsToAllCards,
   // ...and the shot's video refs at the drawer bank's size, and the words for the ones its
   // engine can't take (held back, named in the spend asks).
@@ -2144,6 +2144,26 @@ function LoomV2({ project, setCard, setAssets, entries, durOf, scale, selShot, s
         };
         a.c.id === "__draft__" ? setDraftCard(apply) : setCard(a.a.id, a.c.id, apply);
       });
+      // THE SHOT'S TEMPLATE (3.24, DESIGN_3.24 5.5). A template pick in the drawer (from the
+      // owner's click only, like every *-commit) lands on the shot as card.recipe
+      // {recipe_id, tool_id, name, model}; Remove (recipe null) clears it. The engine and length
+      // the drawer moved to come with it, and a template shot is Multi-Reference -- one card
+      // update, setShotMode only when the mode really moves.
+      el.addEventListener("mg-template-commit", (e) => {
+        const a = activeRef.current; if (!a) return;
+        const r = e.detail.recipe;
+        const recipe = r && (r.recipe_id || r.id) && (r.tool_id || r.toolId)
+          ? { recipe_id: String(r.recipe_id || r.id), tool_id: String(r.tool_id || r.toolId),
+              name: String(r.name || ""), model: String(r.model || e.detail.model || "") }
+          : null;
+        const model = String(e.detail.model || "");
+        const apply = (c) => {
+          const next = { ...c, recipe, ...(model ? { videoModel: model } : {}),
+            ...(e.detail.duration != null ? { duration: e.detail.duration } : {}) };
+          return recipe && drawerModeFor(c.mode) !== "r2v" ? setShotMode(next, "R2V") : next;
+        };
+        a.c.id === "__draft__" ? setDraftCard(apply) : setCard(a.a.id, a.c.id, apply);
+      });
       el.addEventListener("mg-channel-commit", (e) => {
         const a = activeRef.current; if (!a) return;
         const apply = (c) => ({ ...c, isPrivate: !!e.detail.isPrivate });
@@ -2679,6 +2699,9 @@ function LoomV2({ project, setCard, setAssets, entries, durOf, scale, selShot, s
       audio_language: active.c.audioLanguage || "english",
       quality: project.draft ? "basic" : "professional",
       video_model: engineOf(active.c), is_private: !!active.c.isPrivate, prompt_helper: !!active.c.videoHelper,
+      // The shot's template, back to the drawer (DESIGN_3.24 5.5): always stated, so a shot with
+      // none clears the last shot's. The drawer applies its catalog's copy by tool id.
+      template: shotTemplate(active.c) ? { tool_id: shotTemplate(active.c).tool_id, recipe_id: shotTemplate(active.c).recipe_id } : null,
       same_shot: sameShot,
       images: [], video_refs: [], audio_ref: null,
     };
@@ -2742,6 +2765,8 @@ function LoomV2({ project, setCard, setAssets, entries, durOf, scale, selShot, s
       // The shot's engine, Channel and helper (issue #90): a commit from the drawer causes
       // exactly ONE echo prefill, which re-syncs the bank and mode after a mode-forcing pick.
       active.c.videoModel, active.c.isPrivate, active.c.videoHelper,
+      // The shot's template (3.24): a pick or Remove echoes once, like the engine.
+      active.c.recipe,
       // A NEW drawer node (G2: every open of the right panel) and this shot's own thumbnails
       // landing (G) -- see drawerEpoch and shotThumbKey above.
       drawerEpoch, shotThumbKey,
@@ -5775,7 +5800,9 @@ function LoomMobile({ project, entries, thumbs, frameFix, genState, selShot, set
       dfLive && (dfLive.c.openFrame || {}).mediaId, dfLive && (dfLive.c.openFrame || {}).thumbId, dfLive && (dfLive.c.openFrame || {}).source,
       dfLive && (dfLive.c.closeFrame || {}).mediaId, dfLive && (dfLive.c.closeFrame || {}).thumbId, dfLive && (dfLive.c.closeFrame || {}).source,
       // The shot's engine, Channel and helper all ride the priced payload (issue #90).
-      dfLive && dfLive.c.videoModel, dfLive && dfLive.c.isPrivate, dfLive && dfLive.c.videoHelper]);
+      dfLive && dfLive.c.videoModel, dfLive && dfLive.c.isPrivate, dfLive && dfLive.c.videoHelper,
+      // ...and so does its template (3.24).
+      dfLive && dfLive.c.recipe]);
   // The real submit: generateShot is called EXACTLY as batchGenerate's own per-card loop
   // calls it (minus skipConfirm -- this is a single, deliberate, owner-initiated tap, not a
   // pre-confirmed batch run, so generateShot's own internal priceShot+window.confirm gate
@@ -9313,6 +9340,10 @@ function useGenerationPipeline({ project, projectRef, activeIdRef, setProject, s
   // go of the task so that board's own resume lands it when it is reopened. A failure goes
   // through failRender, so a shot that still has a ★ take stays done. The task is registered
   // in resumedRef HERE, so no later resume can start a second poll of it.
+  // The shot a card id names on the open board (the draft's own ref for "__draft__"), for the
+  // send record line's template name; undefined when it is not there.
+  const cardOfId = (cardId) => (cardId === "__draft__" ? (draftCardRef && draftCardRef.current)
+    : (((projectRef.current || {}).acts) || []).flatMap((a) => (a && a.cards) || []).find((x) => x && x.id === cardId));
   const pollShot = (cardId, tid, existingStartedAt, boardId) => {
     const key = String(tid);
     if (pollingRef.current.has(key)) return;        // one live poll per task in this tab
@@ -9321,7 +9352,7 @@ function useGenerationPipeline({ project, projectRef, activeIdRef, setProject, s
     const onBoard = () => !boardId || activeIdRef.current === boardId;
     // With another board open, let go of the task: that board's own resume polls it again.
     const leave = () => { pollingRef.current.delete(key); delete resumedRef.current[key]; };
-    if (onBoard()) setGenState((s) => ({ ...s, [cardId]: { phase: "running", msg: "Rendering… (task " + String(tid).slice(-6) + ")" } }));
+    if (onBoard()) setGenState((s) => ({ ...s, [cardId]: { phase: "running", msg: renderingLine(cardOfId(cardId), tid) } }));
     const startedAt = existingStartedAt || Date.now();
     const pause = () => {
       pollingRef.current.delete(key);
@@ -9575,7 +9606,7 @@ function useGenerationPipeline({ project, projectRef, activeIdRef, setProject, s
     if (d.card_id === "__draft__") {
       draftTasksRef.current[String(d.task_id)] = draftSubmitsRef.current[String(d.submit_id)] || {};
       delete draftSubmitsRef.current[String(d.submit_id)];
-      setGenState((s) => ({ ...s, __draft__: { phase: "running", msg: "Rendering… (task " + String(d.task_id).slice(-6) + ")" } }));
+      setGenState((s) => ({ ...s, __draft__: { phase: "running", msg: renderingLine(draftCardRef && draftCardRef.current, d.task_id) } }));
       if (submitted && setDraftCard) setDraftCard((c) => (submitted !== c.mode ? setShotMode(c, submitted) : c));
       return;
     }
@@ -9593,7 +9624,7 @@ function useGenerationPipeline({ project, projectRef, activeIdRef, setProject, s
       const a = adoptTask(cc, d.submit_id, d.task_id);
       return (submitted && submitted !== a.mode) ? setShotMode(a, submitted) : a;
     });
-    setGenState((s) => ({ ...s, [card.id]: { phase: "running", msg: "Rendering… (task " + String(d.task_id).slice(-6) + ")" } }));
+    setGenState((s) => ({ ...s, [card.id]: { phase: "running", msg: renderingLine(card, d.task_id) } }));
   }, []);   // eslint-disable-line react-hooks/exhaustive-deps
   // mg-result: lands on the card waiting for THIS task (or that superseded it), via landTake.
   const onVideoResult = useCallback((detail) => {

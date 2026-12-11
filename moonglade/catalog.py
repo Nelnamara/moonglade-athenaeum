@@ -257,6 +257,8 @@ def init_db(db_path):
 # import them back at load time). dev/tests/test_video_tsubaki.py fails if the two drift.
 # v3.0.1 and v2.7 have no id and are deliberately absent -- their rows keep the name.
 _VIDEO_NAME_TO_ID = {
+    "v4.2": "2079432504955111333",
+    "v4.2.1": "2087325148297515304",
     "v4.0.1": "2003969750675682808",
     "v4.0": "2003968021137101826",
     "tbkv1.0.1": "2054378086834851904",

@@ -627,8 +627,9 @@ def _check_read_only(action):
     Eight call sites, not four: submit_generation, submit_fixer, delete_task and
     claim_reward are the choke points the WEB app's generate/edit/fix/delete/claim
     routes all funnel through -- but the CLI's run_generate, run_generate_video,
-    run_reference_video and run_edit_image each build their OWN createGenerationTask
-    call instead of calling through a choke point, and until 2026-07-21 none of them
+    run_reference_video and run_edit_image each built their OWN create call (GraphQL
+    createGenerationTask until 3.22/3.24 moved every create onto the REST door) instead of
+    calling through a choke point, and until 2026-07-21 none of them
     called this.
     Found by audit: with READ_ONLY=True and --confirm, every one of them reached the
     mutation, and the free-card check fired first -- a live network call before the
@@ -873,8 +874,8 @@ def gql_mutate(session, query, variables=None):
     """`gql_adhoc` for a mutation that MUST NOT fire twice: SINGLE ATTEMPT, always.
 
     Every credit-spending or account-mutating GraphQL call goes through here instead of
-    calling `gql_adhoc` directly -- createGenerationTask (image, edit, video, reference
-    video), uploadMedia, and the per-image delete. It takes **no `retries` argument on
+    calling `gql_adhoc` directly -- uploadMedia and the per-image delete (every generation
+    create rides PixAIClient.create's REST door since 3.24; no GraphQL create remains). It takes **no `retries` argument on
     purpose**: there is no correct value above 0 for a spending path, so the knob simply
     is not offered rather than being offered with a safe default that a call site can
     override by accident. That is the whole design -- a new spend path written against
@@ -1391,7 +1392,7 @@ def main():
                     help="catalog non-PixAI media (source='local') so it shows in the gallery. "
                          "No DIR = scan the backup folder for files you dropped in; a DIR "
                          "outside the backup is copied in. Then exit")
-    # --- Generation (createGenerationTask) -------------------------------------
+    # --- Generation (PixAIClient.create, the REST door) -------------------------
     g_create.add_argument("--generate", action="store_true",
                      help="create images via PixAI and catalog them (source='api'). "
                           "Preview-only unless --confirm (spends credits)")
@@ -1498,11 +1499,15 @@ def main():
     g_create.add_argument("--tail", default="", help="optional last-frame image media_id "
                      "(first/last-frame interpolation)")
     g_create.add_argument("--duration", type=int, default=5,
-                     help="video length in seconds: 5, 6, 10 or 15 (default 5). Snapped to the "
-                          "nearest length the chosen --video-model takes: 15 is V4.0 and Tsubaki "
-                          "only (other engines stop at 10), and the Tsubaki engines have no 6")
+                     help="video length in whole seconds (default 5): 5-30 on V4.2 and V4.2 "
+                          "Lite (with --reference-video, reference seconds plus this at most "
+                          "30), 5-15 on V4.0 and Tsubaki, 5 or 10 on V3.0 Lite. A length the "
+                          "--video-model does not take is refused before anything is sent")
     g_create.add_argument("--video-model", dest="video_model", default="",
-                     help="video model (default v4.0.1); overrides --model for --generate-video")
+                     choices=[""] + list(_gen_params.VIDEO_PICKER_ENGINES), metavar="ENGINE",
+                     help="video engine (default v4.0.1): one of "
+                          + ", ".join(_gen_params.VIDEO_PICKER_ENGINES)
+                          + "; overrides --model for --generate-video")
     g_create.add_argument("--video-mode", dest="vmode", default="professional",
                      choices=["basic", "professional"], help="video quality tier")
     g_create.add_argument("--audio", action="store_true", help="generate audio with the video")
@@ -1538,8 +1543,9 @@ def main():
                           "Repeatable; cite as @audio1, ...")
     g_create.add_argument("--video-ratio", dest="video_ratio", default="",
                      choices=[""] + list(_gen_params.VIDEO_RATIOS), metavar="RATIO",
-                     help="--reference-video output aspect ratio, Tsubaki video engines only "
-                          "(tbkv1.0 / tbkv1.0.1): one of " + ", ".join(_gen_params.VIDEO_RATIOS)
+                     help="--reference-video output aspect ratio, on the engines that take one "
+                          "(Tsubaki tbkv1.0 / tbkv1.0.1: all nine; V4.2 v4.2 / v4.2.1: seven): one of "
+                          + ", ".join(_gen_params.VIDEO_RATIOS)
                           + ". Default/adaptive = omitted, PixAI infers it from the references")
     # --enhance / --src / --filter-id / --strength are gone -- see build_filter_parameters'
     # former neighbourhood above for both measurements. Art filters run in the browser now

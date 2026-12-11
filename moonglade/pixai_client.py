@@ -82,31 +82,42 @@ _PIXAI_API_PREFIX = "https://api.pixai.art/"
 
 
 # ---------------------------------------------------------------------------
-# THE CREATE DOOR's tables (DESIGN_3.22 2.2). A closed map of kind -> route: a path is never
-# built from caller text. `image` and `edit` share PixAI's task.createTask route, whose body is
-# {"parameters": P}; the other three take their body as given. Video and reference video are
-# not here: they stay on GraphQL createGenerationTask through mutate() (gen_road.CREATE_ROAD).
+# THE CREATE DOOR's tables (DESIGN_3.22 2.2, DESIGN_3.24 2.1). A closed map of kind -> route: a
+# path is never built from caller text. `image`, `edit` and `video` (First frame, First & last)
+# share PixAI's task.createTask route, whose body is {"parameters": P}; `refvideo`
+# (Multi-reference and templates) goes to PixAI's reference-video route with the FLAT body its
+# site sends (gen_params.flatten_refvideo); the other three take their body as given. Since 3.24
+# every create kind rides this door: there is no GraphQL create left (gen_road.CREATE_ROAD).
 # ---------------------------------------------------------------------------
 CREATE_PATHS = {
     "image": "/task/create",
     "edit": "/task/create",
+    "video": "/task/create",
+    "refvideo": "/reference-video/create",
     "scene": "/task/chat-editing-scene",
     "enhance": "/task/enhance",
     "fix": "/task/fixer",
 }
 #: The kinds the door wraps as {"parameters": P} (PixAI's `ys` wrapper).
-CREATE_WRAPPED_KINDS = frozenset(("image", "edit"))
+CREATE_WRAPPED_KINDS = frozenset(("image", "edit", "video"))
 #: The kinds that run only on the Mirror's website sign-in: an API-key scene or panelplugin
-#: task was accepted, charged and reaped unstarted (DECISIONS 2026-08-18).
+#: task was accepted, charged and reaped unstarted (DECISIONS 2026-08-18). Neither video kind
+#: is here: the API key on the REST video routes is untested (DESIGN_3.24 2.1); if an API-key
+#: video is ever accepted and never starts, that kind joins this set.
 CREATE_WEB_JWT_KINDS = frozenset(("scene", "enhance"))
 #: PixAI's QUOTE routes. Each sits one segment from a spend route, so none may ever be a door
 #: path. The check below is an `if`, not an `assert`, so `python -O` cannot strip it, and it
 #: pins every door path to its exact literal.
 CREATE_QUOTE_PATHS = frozenset(("/task/fixer/price", "/task/enhance/price", "/task-price"))
 if (set(CREATE_PATHS.values()) & CREATE_QUOTE_PATHS
-        or sorted(set(CREATE_PATHS.values())) != ["/task/chat-editing-scene", "/task/create",
+        or sorted(set(CREATE_PATHS.values())) != ["/reference-video/create",
+                                                  "/task/chat-editing-scene", "/task/create",
                                                   "/task/enhance", "/task/fixer"]):
-    raise ImportError("CREATE_PATHS must be exactly the four create routes, and no quote route")
+    raise ImportError("CREATE_PATHS must be exactly the five create routes, and no quote route")
+#: Templates (DESIGN_3.24 5.4, contract C5): while False, any `recipeIds` on a video kind is
+#: refused by the door for every sender. Flipped True by the commit that landed S0-2's findings
+#: (PROBE_2026-12-11_s0-reads). The door's other template rules hold either way.
+VIDEO_RECIPES_READY = True
 #: (connect, read) seconds: one POST, and a lost answer is "may have started", never a resend.
 CREATE_TIMEOUT = (10, 120)
 #: The READ_ONLY refusal wording per kind (the same sentences the creates raised before).
@@ -398,7 +409,8 @@ class PixAIClient:
 
     # -- THE CREATE DOOR (DESIGN_3.22 2.2-2.5) ---------------------------------
     def create(self, kind, body):
-        """THE one way a generation, an edit, an AI-Tools scene, an enhance or a Fix is sent:
+        """THE one way a generation, an edit, a video, an AI-Tools scene, an enhance or a Fix
+        is sent:
         ONE POST to the route `kind` names in CREATE_PATHS, and PixAI's answer back (a dict
         carrying a non-empty string `id`). There is no `retries` parameter and no loop: a lost
         answer is indistinguishable from a lost request, and a second POST pays twice.
@@ -406,15 +418,21 @@ class PixAIClient:
         In order, and nothing reaches the network until every step has passed:
           1. the kind is one of the table's (the path is the table's, never caller text);
           2. READ_ONLY (`_check_read_only`);
-          3. the shape agrees with the kind (V10): a video block (`i2vPro`,
+          3. the shape agrees with the kind (V10, DESIGN_3.24 2.1): a video block (`i2vPro`,
              `referenceVideo`) never rides `image` or `edit`, `chat` means `edit`, and an
-             `edit` without `chat` is refused -- the kind comes from the caller's own mode,
-             never sniffed from the parameters;
+             `edit` without `chat` is refused; `video` needs `i2vPro` and carries no
+             `referenceVideo` or `chat`; `refvideo` needs `referenceVideo` and carries no
+             `i2vPro` or `chat` -- the kind comes from the road the caller built, never
+             sniffed from the parameters;
           4. the identity (2.5): `scene` and `enhance` only on a `web-jwt` client;
-          5. the final wire step (2.4): the REST known-drop rule (gen_params.rest_wire), the
-             {"parameters": P} wrapper on /task/create, serialised ONCE; the recursive
-             allowlist (gen_params.check_wire) then reads those very bytes back and refuses
-             on any key PixAI would drop, at any depth. The bytes checked are the bytes sent.
+          5. the template rules (gen_params.check_video_recipes): a recipe only on
+             `refvideo`, one id, and only while VIDEO_RECIPES_READY;
+          6. the final wire step (2.4): gen_params.final_body -- the REST known-drop rule,
+             then the {"parameters": P} wrapper on /task/create or the flat reference-video
+             body (flatten_refvideo) -- serialised ONCE; the recursive allowlist
+             (gen_params.check_wire) then reads those very bytes back and refuses on any key
+             outside the kind's list, at any depth, and on the value rules. The bytes checked
+             are the bytes sent.
         Every refusal is a LocalRefusal: nothing was sent.
 
         The send is `allow_redirects=False` with a (10, 120) s timeout. The answer:
@@ -445,7 +463,21 @@ class PixAIClient:
             raise LocalRefusal(str(e)) from e
         if not isinstance(body, dict):
             raise LocalRefusal("This request has no body to send, so nothing was sent.")
-        if kind in CREATE_WRAPPED_KINDS:
+        if kind == "video":
+            if not isinstance(body.get("i2vPro"), dict):
+                raise LocalRefusal("A first-frame video request carries no i2vPro block, so "
+                                   "nothing was sent.")
+            if "referenceVideo" in body or "chat" in body:
+                raise LocalRefusal("A first-frame video can't carry a reference-video or edit "
+                                   "block, so nothing was sent.")
+        elif kind == "refvideo":
+            if not isinstance(body.get("referenceVideo"), dict):
+                raise LocalRefusal("A reference-video request carries no referenceVideo block, "
+                                   "so nothing was sent.")
+            if "i2vPro" in body or "chat" in body:
+                raise LocalRefusal("A reference video can't carry a first-frame or edit block, "
+                                   "so nothing was sent.")
+        elif kind in CREATE_WRAPPED_KINDS:
             if "i2vPro" in body or "referenceVideo" in body:
                 raise LocalRefusal("A video request can't be sent as an {}, so nothing was "
                                    "sent.".format("edit" if kind == "edit" else "image"))
@@ -458,8 +490,9 @@ class PixAIClient:
         if kind in CREATE_WEB_JWT_KINDS and self.auth_kind != "web-jwt":
             raise LocalRefusal("This runs only on your PixAI website sign-in (Mirror to "
                                "PixAI), so nothing was sent.")
-        inner = _gen_params.rest_wire(kind, body)
-        final = {"parameters": inner} if kind in CREATE_WRAPPED_KINDS else inner
+        _gen_params.check_video_recipes(kind, body)
+        final = _gen_params.final_body(kind, body)
+        inner = final.get("parameters") if kind in CREATE_WRAPPED_KINDS else final
         try:
             blob = json.dumps(final, separators=(",", ":"), ensure_ascii=False,
                               allow_nan=False).encode("utf-8")

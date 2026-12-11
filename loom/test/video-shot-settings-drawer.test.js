@@ -133,9 +133,10 @@ describe("the three shot-setting commits leave from their own control, carrying 
     const d = mountDrawer(t, { loomCtx: true });
     d.api.prefill({ mode: "r2v", video_model: "tbkv1.0.1", duration: 15, images: [ref(1), ref(2)] });
     assert.deepEqual(d.events, [], "a prefill commits nothing");
-    d.click(d.engine("v3.2"));
-    assert.deepEqual(d.commits(), [{ name: "mg-model-commit", detail: { model: "v3.2", duration: 10 } }],
-      "15 s clamps to V3.2's 10 s cap; no mode rides the event");
+    // (3.24: V3.2 left the picker; V3.0 Lite is the engine without Multi-Reference it offers.)
+    d.click(d.engine("v3.0.2"));
+    assert.deepEqual(d.commits(), [{ name: "mg-model-commit", detail: { model: "v3.0.2", duration: 10 } }],
+      "15 s lands on V3.0 Lite's 10 s stop; no mode rides the event");
     assert.equal(d.api.mode, "flf", "the drawer itself still gates the mode (the host computes its own)");
     d.click(d.engine("tbkv1.0"));
     assert.deepEqual(d.commits()[1], { name: "mg-model-commit", detail: { model: "tbkv1.0", duration: 10 } });
@@ -224,7 +225,9 @@ describe("each new event has exactly one emit, inside its own handler", () => {
     for (const name of ["mg-model-commit", "mg-channel-commit", "mg-helper-commit", "mg-apply-all-request"]) {
       assert.equal(emitsOf(name), 1, name + " must be emitted from exactly one place");
     }
-    assert.match(CODE, /const pickVideoModel = \(v\) => \{ st\.current\.model = v; applyModelGating\(true\); reprice\(\); emit\("mg-model-commit", \{ model: v, duration: st\.current\.duration \}\); \};/);
+    // (3.24: a template holds the engine, so a locked engine's pick returns first; quality then
+    // follows the engine's default while no choice is saved -- DESIGN_3.24 3.3.)
+    assert.match(CODE, /const pickVideoModel = \(v\) => \{\s*if \(st\.current\.template && v !== st\.current\.template\.engine\) return;\s*st\.current\.model = v; followQuality\(\); applyModelGating\(true\); reprice\(\); emit\("mg-model-commit", \{ model: v, duration: st\.current\.duration \}\);\s*\};/);
     assert.match(CODE, /className=\{"mgd-channel"[^\n]*onClick=\{\(\) => \{ if \(st\.current\.channel === v\) return; st\.current\.channel = v; rerender\(\); reprice\(\); emit\("mg-channel-commit", \{ isPrivate: v === "enhanced" \}\); \}\}/);
     assert.match(CODE, /className="mgd-helper"[^\n]*\n[^\n]*onChange=\{\(e\) => \{ st\.current\.videoHelper = e\.target\.checked; rerender\(\); reprice\(\); emit\("mg-helper-commit", \{ videoHelper: e\.target\.checked \}\); \}\}/);
     assert.match(CODE, /const requestApplyAll = \(\) => \{[^}]*emit\("mg-apply-all-request"/);
@@ -241,8 +244,8 @@ describe("each new event has exactly one emit, inside its own handler", () => {
   test("the header's event count matches the events the drawer emits", () => {
     const names = new Set([...CODE.matchAll(/emit\("(mg-[a-z-]+)"/g)].map((m) => m[1]));
     assert.match(SRC, new RegExp("The " + names.size + " events stay BUBBLING"));
-    assert.match(SRC, /all fifteen DOM events/);
-    assert.equal(names.size, 15);
+    assert.match(SRC, /all sixteen DOM events/);
+    assert.equal(names.size, 16);
     for (const n of names) assert.ok(SRC.slice(0, SRC.indexOf("let lineSeq")).includes(n), "the header lists " + n);
   });
 });

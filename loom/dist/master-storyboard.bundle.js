@@ -893,6 +893,10 @@ var LoomBundle = (() => {
 
   // ../gallery/src/gen/videoDrawerCore.js
   var MODELS = [
+    // V4.2 and V4.2 Lite (3.24, DESIGN_3.24 3.2): the board's tags (LOOK_BOARD_2026-12-11_v42-video
+    // mock 1A), "new" drawn as the emerald chip (CAP_KIND).
+    { value: "v4.2", label: "V4.2", caps: ["new", "multi-image ref", "video ref", "end frame"] },
+    { value: "v4.2.1", label: "V4.2 Lite", caps: ["new", "multi-image ref", "video ref", "end frame"] },
     { value: "v4.0", label: "V4.0 Preview", caps: ["multi-ref", "audio", "15s", "top quality", "~2.5\xD7 cost"] },
     { value: "v4.0.1", label: "V4.0 Lite Preview", caps: ["multi-ref", "audio", "15s", "end-frame"] },
     // The version titles PixAI returns for these two ids (PROBE_2026-09-26 V01). tbkv1.0 prices
@@ -905,6 +909,7 @@ var LoomBundle = (() => {
     { value: "v3.0.1", label: "V3.0 Flash", caps: ["multi-shot", "hires", "fastest", "no card"] },
     { value: "v2.7", label: "V2.7 (High Dynamics)", caps: ["camera moves", "dynamic", "no card"] }
   ];
+  var PICKER_ENGINES = ["v4.2", "v4.2.1", "v4.0", "v4.0.1", "tbkv1.0.1", "tbkv1.0", "v3.0.2"];
   var DEFAULT_MODEL = "v4.0.1";
   var VIDEO_MODEL_RETIRED = { "v3.2": "2026-11-23T03:00:00Z" };
   var MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -915,8 +920,17 @@ var LoomBundle = (() => {
     const t = now2 == null ? videoClock() : +now2;
     return t >= Date.parse(when);
   }
-  function pickerModels(now2) {
-    return MODELS.filter((m) => !modelRetired(m.value, now2));
+  function pickerModels(now2, order) {
+    const known2 = (v) => PICKER_ENGINES.indexOf(v) >= 0 && MODELS.some((m) => m.value === v);
+    let vals = Array.isArray(order) ? order.map((v) => String(v == null ? "" : v).trim()).filter(known2) : [];
+    vals = vals.filter((v, i) => vals.indexOf(v) === i);
+    if (!vals.length) vals = PICKER_ENGINES.slice();
+    return vals.map((v) => MODELS.find((m) => m.value === v)).filter((m) => m && !modelRetired(m.value, now2));
+  }
+  function catalogOrder(catalog) {
+    const ms = catalog && Array.isArray(catalog.models) ? catalog.models : null;
+    if (!ms || !ms.length) return null;
+    return ms.map((m) => m && typeof m === "object" ? m.value : m);
   }
   function retiredNote(v) {
     const m = MODELS.find((x) => x.value === v);
@@ -924,8 +938,16 @@ var LoomBundle = (() => {
     const when = new Date(VIDEO_MODEL_RETIRED[v]);
     return (m ? m.label : v) + " was retired by PixAI on " + when.getUTCDate() + " " + MONTHS[when.getUTCMonth()] + "; using " + (d ? d.label : DEFAULT_MODEL) + " instead.";
   }
-  var MODEL_CARD = { "v3.0.1": false, "v2.7": false, "tbkv1.0": null, "tbkv1.0.1": null };
-  var CAP_KIND = { "top quality": "crown", "cheap": "hot", "fastest": "hot", "default": "hot" };
+  var MODEL_CARD = {
+    "v3.0.1": false,
+    "v2.7": false,
+    "tbkv1.0": null,
+    "tbkv1.0.1": null,
+    // V4.2's card coverage is unobserved (the account holds no cards, DESIGN_3.24 6): no claim.
+    "v4.2": null,
+    "v4.2.1": null
+  };
+  var CAP_KIND = { "top quality": "crown", "cheap": "hot", "fastest": "hot", "default": "hot", "new": "hot" };
   function modelCaps(v) {
     const m = MODELS.find((x) => x.value === v);
     const caps = (m ? m.caps : []).map((c) => [c, CAP_KIND[c] || ""]);
@@ -934,6 +956,8 @@ var LoomBundle = (() => {
   }
   var SHOT_LABEL = { i2v: "First Frame", flf: "First & Last", r2v: "Multi-Reference" };
   var MODEL_VMODES = {
+    "v4.2": ["i2v", "flf", "r2v"],
+    "v4.2.1": ["i2v", "flf", "r2v"],
     "v4.0": ["i2v", "flf", "r2v"],
     "v4.0.1": ["i2v", "flf", "r2v"],
     "tbkv1.0.1": ["i2v", "flf", "r2v"],
@@ -944,15 +968,59 @@ var LoomBundle = (() => {
     "v3.0.1": ["i2v"],
     "v2.7": ["i2v"]
   };
-  var MODEL_MAXDUR = { "v4.0": 15, "v4.0.1": 15, "tbkv1.0": 15, "tbkv1.0.1": 15 };
-  var MODEL_DURATIONS = { "tbkv1.0": [5, 10, 15], "tbkv1.0.1": [5, 10, 15] };
-  function durationsFor(model) {
-    return MODEL_DURATIONS[model] || DURATIONS;
+  var DURATION_RANGE = {
+    "v4.2": [5, 30, 1],
+    "v4.2.1": [5, 30, 1],
+    "v4.0": [5, 15, 1],
+    "v4.0.1": [5, 15, 1],
+    "tbkv1.0": [5, 15, 1],
+    "tbkv1.0.1": [5, 15, 1],
+    "v3.0.2": { stops: [5, 10] }
+  };
+  var MAX_TOTAL = { "v4.2": 30, "v4.2.1": 30 };
+  var TOTAL_SLACK = 0.25;
+  var LEGACY_STOPS = [5, 6, 10];
+  function durationRange(model, inputSeconds2) {
+    const r = DURATION_RANGE[String(model == null ? "" : model).trim()];
+    if (!r) return { stops: LEGACY_STOPS.slice() };
+    if (!Array.isArray(r)) return { stops: r.stops.slice() };
+    const [lo, top, step] = r;
+    let hi = top;
+    const cap = MAX_TOTAL[model];
+    const extra = Number(inputSeconds2);
+    if (cap && isFinite(extra) && extra > 0) hi = Math.max(lo, Math.min(top, Math.floor(cap - extra + TOTAL_SLACK)));
+    return { lo, hi, step };
   }
-  function durationAllowed(model, d) {
-    return durationsFor(model).indexOf(+d) >= 0 && +d <= (MODEL_MAXDUR[model] || 10);
+  function rangeBottom(r) {
+    return r.stops ? r.stops[0] : r.lo;
+  }
+  function rangeTop(r) {
+    return r.stops ? r.stops[r.stops.length - 1] : r.hi;
+  }
+  function rangeText(r) {
+    if (!r.stops) return r.lo + "\u2013" + r.hi + " s";
+    const st = r.stops;
+    return (st.length > 1 ? st.slice(0, -1).join(", ") + " or " + st[st.length - 1] : String(st[0])) + " s";
+  }
+  function rangeFits(r, d) {
+    d = Number(d);
+    if (r.stops) return r.stops.indexOf(d) >= 0;
+    return Number.isInteger(d) && d >= r.lo && d <= r.hi;
+  }
+  function durationFits(model, d, inputSeconds2) {
+    return rangeFits(durationRange(model, inputSeconds2), d);
+  }
+  function clampDuration(model, d, inputSeconds2) {
+    const r = durationRange(model, inputSeconds2);
+    d = Number(d);
+    if (!isFinite(d)) return rangeBottom(r);
+    if (r.stops) return r.stops.reduce((best, v) => Math.abs(v - d) < Math.abs(best - d) ? v : best);
+    return Math.min(r.hi, Math.max(r.lo, Math.round(d)));
   }
   var MODEL_FIELDS = {
+    // V4.2's panel has no camera and no negative prompt (PROBE_2026-12-11 2).
+    "v4.2": { negative: false, camera: false },
+    "v4.2.1": { negative: false, camera: false },
     "tbkv1.0": { negative: false, camera: false },
     "tbkv1.0.1": { negative: false, camera: false }
   };
@@ -961,6 +1029,9 @@ var LoomBundle = (() => {
     return !f || f[field] !== false;
   }
   var MODEL_REFCAPS = {
+    // V4.2: 6 images, 2 videos, 2 audios as the site offers them (the server allows 10/5/5).
+    "v4.2": { images: 6, videos: 2, audios: 2 },
+    "v4.2.1": { images: 6, videos: 2, audios: 2 },
     "tbkv1.0": { images: 6, videos: 0, audios: 3 },
     "tbkv1.0.1": { images: 6, videos: 0, audios: 3 }
   };
@@ -996,25 +1067,37 @@ var LoomBundle = (() => {
     ["none", "SE only (no dialogue)"]
   ];
   var VIDEO_RATIOS = ["adaptive", "1:1", "2:3", "3:2", "3:4", "4:3", "9:16", "16:9", "21:9"];
-  var RATIO_MODELS = { "tbkv1.0": true, "tbkv1.0.1": true };
+  var RATIO_MODELS = { "tbkv1.0": true, "tbkv1.0.1": true, "v4.2": true, "v4.2.1": true };
+  var MODEL_RATIOS = {
+    "v4.2": ["adaptive", "1:1", "3:4", "4:3", "9:16", "16:9", "21:9"],
+    "v4.2.1": ["adaptive", "1:1", "3:4", "4:3", "9:16", "16:9", "21:9"]
+  };
+  function ratiosFor(model) {
+    return MODEL_RATIOS[model] || VIDEO_RATIOS;
+  }
+  var VIDEO_PREFS_KEY = "gen.video";
+  var QUALITIES = ["basic", "professional"];
+  var BASIC_FIRST = ["v4.2", "v4.2.1"];
+  var defaultQuality = (model) => BASIC_FIRST.indexOf(model) >= 0 ? "basic" : "professional";
+  var savedQuality = (v) => v && typeof v === "object" && !Array.isArray(v) && QUALITIES.indexOf(v.quality) >= 0 ? v.quality : "";
+  var openingQuality = (saved, model) => QUALITIES.indexOf(saved) >= 0 ? saved : defaultQuality(model);
   var ratioLabel = (r) => r === "adaptive" || !r ? "Auto" : r;
   function ratioOffered(s) {
-    return !!(s && s.mode === "r2v" && RATIO_MODELS[s.model]);
+    return !!(s && s.mode === "r2v" && RATIO_MODELS[s.model] && (!s.template || templateLetsSet(s.template, "aspectRatio")));
+  }
+  function audioOffered(s) {
+    return !(s && s.template) || templateLetsSet(s.template, "audio");
   }
   function ratioForPayload(s) {
     const r = s && s.ratio;
-    return ratioOffered(s) && r && r !== "adaptive" && VIDEO_RATIOS.indexOf(r) >= 0 ? r : "";
-  }
-  var DURATIONS = [5, 6, 10, 15];
-  function snapDuration(d, model) {
-    d = Number(d);
-    if (!isFinite(d)) return 5;
-    const set2 = model ? durationsFor(model) : DURATIONS;
-    return set2.reduce((best, v) => Math.abs(v - d) < Math.abs(best - d) ? v : best);
+    return ratioOffered(s) && r && r !== "adaptive" && ratiosFor(s.model).indexOf(r) >= 0 ? r : "";
   }
   function refItem(r) {
     const mid = String(r.media_id || r.mid);
-    return { media_id: mid, thumb: r.thumb || "/thumbs/" + mid + ".jpg", is_nsfw: !!r.is_nsfw };
+    const out = { media_id: mid, thumb: r.thumb || "/thumbs/" + mid + ".jpg", is_nsfw: !!r.is_nsfw };
+    const d = Number(r.duration != null ? r.duration : r.video_duration);
+    if (isFinite(d) && d > 0) out.duration = d;
+    return out;
   }
   function primaryBank(s) {
     return s.mode === "r2v" ? s.imgSlots : s.slots;
@@ -1059,19 +1142,117 @@ var LoomBundle = (() => {
     s.modeNote = userDriven && from === "r2v" && m !== "r2v" ? heldRefsNotice(s, m) : "";
   }
   var NO_VIDEO_REFS_NOTE = " takes no video references.";
-  function gatedShot(mode, duration, model) {
+  function gatedShot(mode, duration, model, inputSeconds2) {
     const allowed = MODEL_VMODES[model] || ["i2v", "flf", "r2v"];
     const want = String(mode == null ? "" : mode).toLowerCase();
     const m = allowed.indexOf(want) === -1 ? allowed[allowed.length - 1] : want;
-    let d = duration;
-    const maxDur = MODEL_MAXDUR[model] || 10;
-    if (d > maxDur) d = maxDur;
-    if (!durationAllowed(model, d)) d = snapDuration(d, model);
+    const d = durationFits(model, duration, inputSeconds2) ? Number(duration) : clampDuration(model, duration, inputSeconds2);
     return { mode: m, duration: d };
+  }
+  function templateSlotRole(slot) {
+    const kind = String(slot && slot.kind || "");
+    const owner = String(slot && slot.owner || "").toLowerCase();
+    if (kind === "image") return owner === "pixai" ? "pixai-picture" : "picture";
+    if (kind === "video") return "clip";
+    if (kind === "text") return owner === "user" ? "own-prompt" : "prompt";
+    if (kind === "setting" || kind === "duration") return "length";
+    if (kind === "aspectRatio") return "ratio";
+    if (kind === "audio") return "audio";
+    return "";
+  }
+  function templateUsable(t, now2) {
+    if (!t || !t.toolId || !t.recipeId || !t.engine) return false;
+    if (!pickerModels(now2).some((m) => m.value === t.engine)) return false;
+    const slots = Array.isArray(t.slots) ? t.slots : [];
+    return slots.every((sl) => !!templateSlotRole(sl));
+  }
+  function templateWords(toolId) {
+    const w = String(toolId || "").split("-").filter(Boolean);
+    return w.map((x, i) => i ? x : x.charAt(0).toUpperCase() + x.slice(1)).join(" ");
+  }
+  function catalogTemplates(catalog, now2) {
+    const ts = catalog && Array.isArray(catalog.templates) ? catalog.templates : [];
+    return ts.filter((t) => templateUsable(t, now2)).map((t) => ({ ...t, name: t.name || templateWords(t.toolId) }));
+  }
+  function templateSlots(t) {
+    return (t && Array.isArray(t.slots) ? t.slots : []).map((sl) => ({
+      role: templateSlotRole(sl),
+      duration: Number(sl && sl.duration) > 0 ? Number(sl.duration) : null
+    }));
+  }
+  function templatePictureCount(t) {
+    return templateSlots(t).filter((x) => x.role === "picture").length;
+  }
+  function templateHasPixaiPrompt(t) {
+    return templateSlots(t).some((x) => x.role === "prompt");
+  }
+  function templateClipSeconds(t) {
+    if (t && t.clipSeconds != null && isFinite(Number(t.clipSeconds))) return Math.max(0, Number(t.clipSeconds));
+    return templateSlots(t).filter((x) => x.role === "clip").reduce((n, x) => n + (x.duration != null ? x.duration : 15), 0);
+  }
+  function templateLetsSet(t, kind) {
+    if (!t) return true;
+    return Array.isArray(t.userSettings) ? t.userSettings.indexOf(kind) >= 0 : true;
+  }
+  function templatePayload(t) {
+    return { recipe_id: String(t.recipeId), tool_id: String(t.toolId) };
+  }
+  function inputSeconds(s, model) {
+    const m = model || s && s.model;
+    if (!s || !MAX_TOTAL[m]) return 0;
+    if (s.template) return templateClipSeconds(s.template);
+    if (s.mode !== "r2v") return 0;
+    return (s.vidSlots || []).filter((x) => x && x.media_id).slice(0, refCap(m, "videos")).reduce((n, x) => n + (Number(x.duration) > 0 ? Number(x.duration) : 0), 0);
+  }
+  function applyTemplate(s, t, now2) {
+    if (!t) return removeTemplate(s, now2);
+    if (s.template && s.template.toolId === t.toolId) return removeTemplate(s, now2);
+    if (!s.template) {
+      s.preTemplate = {
+        model: s.model,
+        mode: s.mode,
+        duration: s.duration,
+        slots: (s.slots || []).slice(),
+        imgSlots: (s.imgSlots || []).slice(),
+        vidSlots: (s.vidSlots || []).slice(),
+        audSlot: s.audSlot || null
+      };
+    }
+    const first = (primaryBank(s) || []).find((x) => x && x.media_id) || null;
+    s.template = t;
+    s.model = t.engine;
+    s.mode = "r2v";
+    const n = Math.max(1, templatePictureCount(t));
+    s.imgSlots = [first].concat(Array(n - 1).fill(null));
+    s.vidSlots = [null];
+    s.audSlot = null;
+    s.modeNote = "";
+    if (t.defaultSeconds != null && isFinite(Number(t.defaultSeconds))) s.duration = Math.round(Number(t.defaultSeconds));
+    applyModelGating(s, false, now2);
+  }
+  function removeTemplate(s, now2) {
+    const was = s.preTemplate;
+    s.template = null;
+    s.preTemplate = null;
+    if (was) {
+      s.model = was.model;
+      s.mode = was.mode;
+      s.slots = was.slots;
+      s.imgSlots = was.imgSlots;
+      if (was.duration != null) s.duration = was.duration;
+      s.vidSlots = was.vidSlots;
+      s.audSlot = was.audSlot;
+    }
+    s.modeNote = "";
+    applyModelGating(s, false, now2);
   }
   function applyModelGating(s, userDriven, now2) {
     if (modelRetired(s.model, now2)) s.model = DEFAULT_MODEL;
-    const g = gatedShot(s.mode, s.duration, s.model);
+    if (s.template) {
+      s.model = s.template.engine;
+      s.mode = "r2v";
+    }
+    const g = gatedShot(s.mode, s.duration, s.model, inputSeconds(s));
     if (g.mode !== s.mode) {
       const from = s.mode, to = g.mode;
       applyMode(s, to, userDriven);
@@ -1101,6 +1282,10 @@ var LoomBundle = (() => {
   }
   function applyPrefill(s, o) {
     o = o || {};
+    if (o.template !== void 0 || !o.same_shot) {
+      s.template = null;
+      s.preTemplate = null;
+    }
     const note3 = s.modeNote || "";
     const keptNote = o.same_shot && note3.indexOf(NO_VIDEO_REFS_NOTE) < 0 ? note3 : "";
     s.modeNote = "";
@@ -1114,7 +1299,7 @@ var LoomBundle = (() => {
         s.modeNote = retiredNote(gone);
       }
     }
-    if (o.duration != null) s.duration = snapDuration(o.duration);
+    if (o.duration != null && isFinite(Number(o.duration))) s.duration = Math.round(Number(o.duration));
     if (o.quality != null) s.quality = o.quality;
     if (o.is_private != null) s.channel = o.is_private ? "enhanced" : "normal";
     if (o.audio != null) s.audioGen = !!o.audio;
@@ -1134,13 +1319,17 @@ var LoomBundle = (() => {
     if (o.audio_ref !== void 0) s.audSlot = o.audio_ref ? { media_id: String(o.audio_ref.media_id), filename: o.audio_ref.filename || "audio ref" } : null;
     if (imgList && s.mode === "r2v") s.slots = [null];
     if (keptNote) s.modeNote = keptNote;
+    if (o.template && o.template.toolId && o.template.engine) applyTemplate(s, o.template, o.now);
     applyModelGating(s);
     return { setPrompt: o.prompt != null ? o.prompt : null };
   }
   function buildPayload(s, promptText2) {
-    const images = primaryBank(s).filter((x) => x && x.media_id).map((x) => x.media_id);
-    const video_refs = s.mode === "r2v" ? s.vidSlots.filter((x) => x && x.media_id).map((x) => x.media_id).slice(0, refCap(s.model, "videos")) : [];
-    const audio_refs = s.mode === "r2v" && s.audSlot && s.audSlot.media_id ? [s.audSlot.media_id] : [];
+    const t = s.template || null;
+    if (t) promptText2 = templateHasPixaiPrompt(t) ? t.prompt || "" : promptText2;
+    let images = primaryBank(s).filter((x) => x && x.media_id).map((x) => x.media_id);
+    if (t) images = images.slice(0, Math.max(1, templatePictureCount(t)));
+    const video_refs = s.mode === "r2v" && !t ? s.vidSlots.filter((x) => x && x.media_id).map((x) => x.media_id).slice(0, refCap(s.model, "videos")) : [];
+    const audio_refs = s.mode === "r2v" && !t && s.audSlot && s.audSlot.media_id ? [s.audSlot.media_id] : [];
     const ratio = ratioForPayload(s);
     return {
       mode: s.mode.toUpperCase(),
@@ -1152,7 +1341,8 @@ var LoomBundle = (() => {
       video_refs,
       audio_refs,
       duration: +s.duration,
-      audio: s.audioGen,
+      // Off while a template locks the audio setting (the switch is disabled there).
+      audio: audioOffered(s) ? s.audioGen : false,
       video_model: s.model,
       camera_movement: s.mode !== "r2v" ? modelTakes(s.model, "camera") ? s.camera : "unset" : "",
       quality: s.quality,
@@ -1165,7 +1355,10 @@ var LoomBundle = (() => {
       prompt_helper: !!s.videoHelper,
       // The Tsubaki Multi-Reference aspect ratio -> referenceVideo.ratio. Only when offered and
       // not Auto; ABSENT otherwise, so every other video payload is byte-identical to before.
-      ...ratio ? { ratio } : {}
+      ...ratio ? { ratio } : {},
+      // The template, when one is on (contract C3); absent otherwise, so every other payload is
+      // byte-identical to before.
+      ...t ? { template: templatePayload(t) } : {}
     };
   }
   function hasAnyRef(p) {
@@ -1277,7 +1470,25 @@ var LoomBundle = (() => {
     const s = String(v == null ? "" : v).trim();
     return MODELS.some((m) => m.value === s) && !modelRetired(s) ? s : DEFAULT_MODEL;
   };
-  var engineOf = (c) => engineId(c && c.videoModel);
+  var shotTemplate = (c) => {
+    const r = c && c.recipe;
+    if (!r || typeof r !== "object") return null;
+    const recipeId = r.recipe_id || r.id, toolId = r.tool_id || r.toolId;
+    return recipeId && toolId ? {
+      recipe_id: String(recipeId),
+      tool_id: String(toolId),
+      name: String(r.name || ""),
+      model: String(r.model || "")
+    } : null;
+  };
+  var renderingLine = (c, taskId) => {
+    const t = shotTemplate(c);
+    return "Rendering\u2026 (task " + String(taskId).slice(-6) + ")" + (t && t.name ? " \xB7 template " + t.name : "");
+  };
+  var engineOf = (c) => {
+    const t = shotTemplate(c);
+    return engineId(t && t.model ? t.model : c && c.videoModel);
+  };
   var engineLabel = (v) => {
     const id = engineId(v);
     const m = MODELS.find((x) => x.value === id);
@@ -1290,6 +1501,7 @@ var LoomBundle = (() => {
   var cardModeForVmode = (v) => v === "flf" ? "FLF" : v === "i2v" ? "I2V" : "R2V";
   var shotModeOf = (c) => {
     const x = c || {};
+    if (shotTemplate(x)) return "R2V";
     const g = gatedShot(drawerModeFor(x.mode), x.duration, engineOf(x));
     return g.mode === drawerModeFor(x.mode) ? x.mode || "R2V" : cardModeForVmode(g.mode);
   };
@@ -1507,12 +1719,13 @@ var LoomBundle = (() => {
     const imgs = need && (e !== entry || frames.length < need) ? frames : all;
     const allVids = shotVideoRefs(e).map((r) => r.source);
     const vids = allVids.slice(0, refCap(engine, "videos"));
+    const tpl = shotTemplate(c);
     return {
       mode: c.mode,
       prompt: shotText(e, project, imgSrc),
       images: imgs.map((x) => x.d),
-      video_refs: vids,
-      duration: c.duration,
+      video_refs: tpl ? [] : vids,
+      duration: clampDuration(engine, c.duration),
       quality: project.draft ? "basic" : "professional",
       generate_audio: !!c.audioGen,
       audio_language: c.audioLanguage || "english",
@@ -1529,13 +1742,16 @@ var LoomBundle = (() => {
       video_model: engine,
       // The drawer's prompt-helper switch (i2vPro.usePromptsHelper on the server).
       prompt_helper: !!c.videoHelper,
+      // The shot's template (DESIGN_3.24 5.5), its two ids only; absent otherwise, so every
+      // other shot's payload is byte-identical to before.
+      ...tpl ? { template: { recipe_id: tpl.recipe_id, tool_id: tpl.tool_id } } : {},
       // Client-only, like hasInput (never fingerprinted, never POSTed): what the shot holds
       // that this payload leaves out -- see the two comments above.
       held: {
         images: all.length - imgs.length,
-        videos: drawerModeFor(c.mode) === "r2v" ? allVids.length - vids.length : 0
+        videos: tpl ? allVids.length : drawerModeFor(c.mode) === "r2v" ? allVids.length - vids.length : 0
       },
-      hasInput: imgs.length + vids.length > 0
+      hasInput: imgs.length + (tpl ? 0 : vids.length) > 0
     };
   };
   var shotThumbIds = (entry, project) => {
@@ -1679,17 +1895,17 @@ var LoomBundle = (() => {
     const { free, paid, credits, unknown } = tallyPricesDetailed(prices);
     return { free, paid, credits, unknown };
   };
-  var formatCostEstimate = ({ free = 0, paid = 0, credits = 0, unknown = 0, pending: pending3 = 0 } = {}) => {
+  var formatCostEstimate = ({ free = 0, paid = 0, credits = 0, unknown = 0, pending: pending4 = 0 } = {}) => {
     const settledNone = free === 0 && paid === 0 && unknown === 0;
-    const trail = pending3 > 0 ? " \u27F3" : "";
-    if (settledNone && pending3 > 0) return "\u2026";
+    const trail = pending4 > 0 ? " \u27F3" : "";
+    if (settledNone && pending4 > 0) return "\u2026";
     if (credits > 0) return `\u2248${credits.toLocaleString()} cr${unknown ? ` (+${unknown} unk)` : ""}${trail}`;
     if (unknown > 0) return `${unknown} unpriced${trail}`;
     if (free > 0) return `free${trail}`;
     if (paid > 0) return `0 cr${trail}`;
     return "\u2026" + trail;
   };
-  var costTooltip = ({ free = 0, paid = 0, credits = 0, unknown = 0, pending: pending3 = 0 } = {}) => `Cost to finish: ${free} free-card, ${paid} paid (\u2248${credits.toLocaleString()} credits), ${unknown} unpriced${pending3 ? `, ${pending3} still estimating` : ""}.`;
+  var costTooltip = ({ free = 0, paid = 0, credits = 0, unknown = 0, pending: pending4 = 0 } = {}) => `Cost to finish: ${free} free-card, ${paid} paid (\u2248${credits.toLocaleString()} credits), ${unknown} unpriced${pending4 ? `, ${pending4} still estimating` : ""}.`;
   var balanceLine = (acct) => {
     const a = acct || {};
     const n = Number(a.cards) || 0;
@@ -1701,11 +1917,11 @@ var LoomBundle = (() => {
   };
   var ACCOUNT_BIND_DEBOUNCE_MS = 600;
   var makeAccountRefresh = ({ read, setTimer, clearTimer, delay = ACCOUNT_BIND_DEBOUNCE_MS }) => {
-    let pending3 = null;
+    let pending4 = null;
     const stop = () => {
-      if (pending3 != null) {
-        clearTimer(pending3);
-        pending3 = null;
+      if (pending4 != null) {
+        clearTimer(pending4);
+        pending4 = null;
       }
     };
     return {
@@ -1715,8 +1931,8 @@ var LoomBundle = (() => {
       },
       bind() {
         stop();
-        pending3 = setTimer(() => {
-          pending3 = null;
+        pending4 = setTimer(() => {
+          pending4 = null;
           read();
         }, delay);
       },
@@ -4667,7 +4883,7 @@ ${"=".repeat(48)}
   }
   function createPrefsStore({ load: load2, save }) {
     let base = {};
-    let pending3 = [];
+    let pending4 = [];
     let status = "idle";
     let error = "";
     let loadRun = null;
@@ -4675,7 +4891,7 @@ ${"=".repeat(48)}
     let snap = { status, error, prefs: base };
     const subs9 = /* @__PURE__ */ new Set();
     function publish() {
-      snap = { status, error, prefs: applyOps(base, pending3) };
+      snap = { status, error, prefs: applyOps(base, pending4) };
       for (const fn of [...subs9]) {
         try {
           fn();
@@ -4718,7 +4934,7 @@ ${"=".repeat(48)}
     }
     function write3(setObj, unsetList) {
       const op = { set: setObj, unset: unsetList };
-      pending3 = [...pending3, op];
+      pending4 = [...pending4, op];
       publish();
       ensureLoaded();
       return enqueue(async () => {
@@ -4728,7 +4944,7 @@ ${"=".repeat(48)}
         } catch (e) {
           d = { error: "network error: " + (e && e.message || "unreachable") };
         }
-        pending3 = pending3.filter((o) => o !== op);
+        pending4 = pending4.filter((o) => o !== op);
         if (d && !d.error && _isPlainObject(d.prefs)) {
           base = d.prefs;
           status = "ready";
@@ -6787,12 +7003,8 @@ ${"=".repeat(48)}
   }
 
   // ../gallery/src/gen/videoModelCardsCore.js
-  var CARD_LENGTHS = [5, 10, 15];
   function fmt5(n) {
-    return Number(n).toLocaleString();
-  }
-  function cardLengths(model) {
-    return CARD_LENGTHS.filter((d) => durationAllowed(model, d));
+    return Number(n).toLocaleString("en-US");
   }
   function cardModes(model) {
     const modes = (MODEL_VMODES[model] || ["i2v", "flf", "r2v"]).map((m) => SHOT_LABEL[m] || m);
@@ -6821,40 +7033,55 @@ ${"=".repeat(48)}
     if (!hasAnyRef(p) || flfMissingStart(c)) return { why: "pick" };
     return { payload: p };
   }
-  function modelCards(s, { prompt = "", price = () => void 0, now: now2 } = {}) {
-    return pickerModels(now2).map((m) => {
-      const lengths = cardLengths(m.value);
-      const cells = lengths.map((d) => {
+  function modelCards(s, { prompt = "", price = () => void 0, now: now2, order } = {}) {
+    const d = Number(s.duration);
+    return pickerModels(now2, order).map((m) => {
+      const locked = !!(s.template && m.value !== s.template.engine);
+      const range2 = durationRange(m.value, inputSeconds(s, m.value));
+      let cell;
+      if (locked) cell = { d, why: "lock", key: "" };
+      else if (!rangeFits(range2, d)) cell = { d, why: "len", key: "" };
+      else {
         const r = cardPayload(s, m.value, d, prompt);
-        if (!r.payload) return { d, why: r.why, key: "" };
-        const key = priceKey(r.payload);
-        return { d, key, payload: r.payload, answer: price(key) };
-      });
+        if (!r.payload) cell = { d, why: r.why, key: "" };
+        else {
+          const key = priceKey(r.payload);
+          cell = { d, key, payload: r.payload, answer: price(key) };
+        }
+      }
+      const cells = [cell];
       return {
         value: m.value,
         label: m.label,
         inUse: m.value === s.model,
+        locked,
         caps: modelCaps(m.value),
         modes: cardModes(m.value),
+        range: rangeText(durationRange(m.value)),
         cells,
-        line: priceLine(cells, SHOT_LABEL[s.mode] || s.mode),
+        line: priceLine(cells, SHOT_LABEL[s.mode] || s.mode, range2),
+        // The board's peach "up to N s": the length does not fit this engine.
+        lineNo: cell.why === "len",
         cover: coverLine(m.value, cells, s.duration)
       };
     });
   }
-  function priceLine(cells, modeLabel) {
+  function priceLine(cells, modeLabel, range2) {
     if (!cells.length) return "";
-    if (cells.every((c) => c.why === "pick")) return "pick a picture";
-    if (cells.every((c) => c.why === "mode")) return "no " + modeLabel + " on this model";
-    return cells.map((c) => c.d + "s " + cellText(c)).join(" \xB7 ");
+    const c = cells[0];
+    if (c.why === "len") return range2 && range2.stops ? rangeText(range2) + " only" : "up to " + (range2 ? rangeTop(range2) : "") + " s";
+    if (c.why === "lock") return "\u2014";
+    if (c.why === "pick") return "pick a picture";
+    if (c.why === "mode") return "no " + modeLabel + " on this model";
+    return cellText(c);
   }
   function cellText(c) {
     if (c.why === "pick") return "pick a picture";
-    if (c.why === "mode") return "\u2014";
+    if (c.why === "mode" || c.why === "lock") return "\u2014";
     const a = c.answer;
     if (a === void 0) return "\u2026";
     if (!a || a.error) return "?";
-    if (a.cost != null && isFinite(Number(a.cost))) return fmt5(a.cost);
+    if (a.cost != null && isFinite(Number(a.cost))) return "\u2248 " + fmt5(a.cost) + " credits";
     if (a.free) return "free";
     return "?";
   }
@@ -6904,6 +7131,24 @@ ${"=".repeat(48)}
     const other = groups.findIndex((g) => g.key === "other");
     if (other >= 0 && other !== groups.length - 1) groups.push(groups.splice(other, 1)[0]);
     return groups;
+  }
+
+  // ../gallery/src/gen/videoCatalog.js
+  var pending = null;
+  function fetchVideoCatalog() {
+    if (!pending) {
+      pending = Promise.resolve().then(() => apiGet("/api/video/catalog")).then((d) => {
+        if (!d || d.error || typeof d !== "object") {
+          pending = null;
+          return null;
+        }
+        return d;
+      }, () => {
+        pending = null;
+        return null;
+      });
+    }
+    return pending;
   }
 
   // ../gallery/src/gen/sendHold.js
@@ -7162,8 +7407,8 @@ ${"=".repeat(48)}
     const h = y >= x ? L : Math.max(4, Math.round(L * y / x));
     return /* @__PURE__ */ react_global_shim_default.createElement("span", { className: "mgd-rglyph", style: { width: w, height: h }, "aria-hidden": "true" });
   }
-  function RatioGrid({ value, onPick, big }) {
-    return /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-rgrid" + (big ? " big" : ""), role: "radiogroup", "aria-label": "Aspect ratio" }, VIDEO_RATIOS.map((r) => /* @__PURE__ */ react_global_shim_default.createElement(
+  function RatioGrid({ value, onPick, big, ratios }) {
+    return /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-rgrid" + (big ? " big" : ""), role: "radiogroup", "aria-label": "Aspect ratio" }, (ratios || VIDEO_RATIOS).map((r) => /* @__PURE__ */ react_global_shim_default.createElement(
       "button",
       {
         key: r,
@@ -7178,7 +7423,7 @@ ${"=".repeat(48)}
       /* @__PURE__ */ react_global_shim_default.createElement("span", null, ratioLabel(r))
     )));
   }
-  function RatioPopover({ value, onPick }) {
+  function RatioPopover({ value, onPick, ratios }) {
     const [open2, setOpen2] = useState(false);
     const ref = useRef(null);
     useEffect(() => {
@@ -7212,12 +7457,22 @@ ${"=".repeat(48)}
       /* @__PURE__ */ react_global_shim_default.createElement(RatioGlyph, { r: value }),
       /* @__PURE__ */ react_global_shim_default.createElement("span", null, ratioLabel(value)),
       /* @__PURE__ */ react_global_shim_default.createElement("span", { className: "mgd-ratiocaret" }, "\u25BE")
-    ), open2 ? /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-ratiopop", role: "dialog", "aria-label": "Aspect Ratio" }, /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-ratiotitle" }, "Aspect Ratio"), /* @__PURE__ */ react_global_shim_default.createElement(RatioGrid, { value, onPick: (r) => {
+    ), open2 ? /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-ratiopop", role: "dialog", "aria-label": "Aspect Ratio" }, /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-ratiotitle" }, "Aspect Ratio"), /* @__PURE__ */ react_global_shim_default.createElement(RatioGrid, { value, ratios, onPick: (r) => {
       onPick(r);
       setOpen2(false);
     } })) : null);
   }
   var lineSeq = 0;
+  var TPL_GRADS = [
+    "#5b3d8f,#1d1a3a",
+    "#2f5f7a,#1a1a35",
+    "#8a4a77,#241a3f",
+    "#4a4f9a,#1b1838",
+    "#3a7a6a,#171b33",
+    "#7a5a3a,#201a30",
+    "#6a3d8f,#161430",
+    "#3d6a9a,#1c1a3c"
+  ];
   var newSubmitId = () => "d" + Date.now().toString(36) + Math.random().toString(36).slice(2, 10) + Math.random().toString(36).slice(2, 10);
   var answerFlags = (a) => {
     const b = a && a.body;
@@ -7240,7 +7495,8 @@ ${"=".repeat(48)}
       model: DEFAULT_MODEL,
       duration: 5,
       camera: "unset",
-      quality: "professional",
+      quality: openingQuality("", DEFAULT_MODEL),
+      // the saved choice lands once the prefs store answers
       channel: "normal",
       audioGen: false,
       audioLanguage: "english",
@@ -7248,6 +7504,10 @@ ${"=".repeat(48)}
       // DC 1919: 'Video prompt helper' off by default (the opposite of image gen)
       ratio: "adaptive",
       // the Tsubaki Multi-Reference aspect ratio; Auto (nothing sent) by default
+      // The video template on (3.24, DESIGN_3.24 5; videoDrawerCore.applyTemplate), and the
+      // drawer as it was before it, which Remove puts back.
+      template: null,
+      preTemplate: null,
       negative: "",
       modeNote: "",
       rendering: false,
@@ -7261,6 +7521,68 @@ ${"=".repeat(48)}
     });
     const [, force] = useState(0);
     const rerender = useCallback(() => force((n) => n + 1), []);
+    const catRef = useRef(null);
+    const pendingTpl = useRef("");
+    useEffect(() => {
+      let live = true;
+      fetchVideoCatalog().then((c) => {
+        if (!live || !c) return;
+        catRef.current = c;
+        const want = pendingTpl.current;
+        pendingTpl.current = "";
+        const t = want ? catalogTemplates(c).find((x) => x.toolId === want) : null;
+        if (t && !(st.current.template && st.current.template.toolId === want)) {
+          applyTemplate(st.current, t);
+          followQuality();
+          syncPlaceholder();
+          rerender();
+          reprice();
+          return;
+        }
+        rerender();
+      });
+      return () => {
+        live = false;
+      };
+    }, []);
+    const qSaved = useRef("");
+    const qPinned = useRef(false);
+    const followQuality = () => {
+      if (loomCtx || qPinned.current) return;
+      st.current.quality = openingQuality(qSaved.current, st.current.model);
+    };
+    useEffect(() => {
+      if (loomCtx) return void 0;
+      const store = accountPrefs();
+      let loaded = false;
+      const take2 = () => {
+        const snap = store.getSnapshot();
+        if (loaded || snap.status !== "ready") return;
+        loaded = true;
+        qSaved.current = savedQuality(snap.prefs && snap.prefs[VIDEO_PREFS_KEY]);
+        const was = st.current.quality;
+        followQuality();
+        if (st.current.quality !== was) {
+          rerender();
+          reprice();
+        }
+      };
+      const off = store.subscribe(take2);
+      store.ensureLoaded().then(take2, () => {
+      });
+      take2();
+      return off;
+    }, []);
+    const saveQuality = (v) => {
+      if (loomCtx) return;
+      qSaved.current = v;
+      const store = accountPrefs();
+      const cur2 = store.getSnapshot().prefs && store.getSnapshot().prefs[VIDEO_PREFS_KEY];
+      store.set(VIDEO_PREFS_KEY, { ...cur2 && typeof cur2 === "object" && !Array.isArray(cur2) ? cur2 : {}, quality: v });
+    };
+    const sliding = useRef(false);
+    const slideTimer = useRef(0);
+    useEffect(() => () => clearTimeout(slideTimer.current), []);
     const [results, setResults] = useState([]);
     const [reuse, setReuseChip] = useState(null);
     const ceRef = useRef(null);
@@ -7311,6 +7633,7 @@ ${"=".repeat(48)}
       reprice();
     };
     const userSetMode = (m) => {
+      if (st.current.template) return;
       setMode(m, true);
       emit7("mg-mode-commit", { vmode: m });
     };
@@ -7419,6 +7742,7 @@ ${"=".repeat(48)}
           const item = refItem({ media_id, thumb, is_nsfw });
           if (bank === "vid") {
             st.current.vidSlots[i] = item;
+            applyModelGating2(false);
           } else {
             const arr = primary();
             arr[i] = item;
@@ -7451,17 +7775,62 @@ ${"=".repeat(48)}
       });
     };
     const pickVideoModel = (v) => {
+      if (st.current.template && v !== st.current.template.engine) return;
       st.current.model = v;
+      followQuality();
       applyModelGating2(true);
       reprice();
       emit7("mg-model-commit", { model: v, duration: st.current.duration });
     };
-    const pickDuration = (d) => {
-      if (!durationAllowed(st.current.model, d) || d === st.current.duration) return;
-      st.current.duration = d;
+    const SLIDE_SETTLE_MS = 400;
+    const slideTo = (v) => {
+      const c = st.current;
+      const d = clampDuration(c.model, v, inputSeconds(c));
+      if (d === c.duration) return;
+      c.duration = d;
+      sliding.current = true;
+      rerender();
+      clearTimeout(slideTimer.current);
+      slideTimer.current = setTimeout(() => {
+        sliding.current = false;
+        reprice({ force: true });
+        emit7("mg-duration-commit", { duration: st.current.duration });
+        rerender();
+      }, SLIDE_SETTLE_MS);
+    };
+    const onSlideKey = (e) => {
+      if (e.key !== "PageUp" && e.key !== "PageDown") return;
+      e.preventDefault();
+      slideTo(st.current.duration + (e.key === "PageUp" ? 5 : -5));
+    };
+    const pickTemplate = (t) => {
+      applyTemplate(st.current, t);
+      followQuality();
+      syncPlaceholder();
       rerender();
       reprice();
-      emit7("mg-duration-commit", { duration: d });
+      const on = st.current.template;
+      emit7("mg-template-commit", {
+        recipe: on ? { recipe_id: String(on.recipeId), tool_id: String(on.toolId), name: String(on.name || ""), model: on.engine } : null,
+        model: st.current.model,
+        duration: st.current.duration
+      });
+    };
+    const removeTemplate2 = () => {
+      if (st.current.template) pickTemplate(st.current.template);
+    };
+    const onShelfKey = (e) => {
+      if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+      const shelf = e.currentTarget;
+      const btns = Array.from(shelf.querySelectorAll(".mgd-tpl"));
+      const i = btns.indexOf(document.activeElement);
+      const next = btns[Math.min(btns.length - 1, Math.max(0, i < 0 ? 0 : i + (e.key === "ArrowRight" ? 1 : -1)))];
+      if (!next) return;
+      e.preventDefault();
+      next.focus({ preventScroll: true });
+      const l = next.offsetLeft - shelf.offsetLeft, r = l + next.offsetWidth;
+      if (l < shelf.scrollLeft) shelf.scrollLeft = l;
+      else if (r > shelf.scrollLeft + shelf.clientWidth) shelf.scrollLeft = r - shelf.clientWidth;
     };
     const requestApplyAll = () => {
       const c = st.current;
@@ -7484,7 +7853,7 @@ ${"=".repeat(48)}
     const build2 = useCallback(() => {
       const p = payload();
       if (!hasAnyRef(p)) {
-        return { payload: p, idle: st.current.mode === "r2v" ? "Pick at least one reference to see the cost." : "Pick a source image to see the cost." };
+        return { payload: p, idle: st.current.template ? "Add your picture to see the cost." : st.current.mode === "r2v" ? "Pick at least one reference to see the cost." : "Pick a source image to see the cost." };
       }
       if (flfMissingStart2()) {
         return { payload: p, idle: "Pick a Start Frame \u2014 the End Frame alone can\u2019t drive First & Last." };
@@ -7505,7 +7874,7 @@ ${"=".repeat(48)}
     const doGenerate = async () => {
       const s2 = st.current, p = payload();
       if (!hasAnyRef(p)) {
-        pushLine({ kind: "error", text: s2.mode === "r2v" ? "Pick at least one reference first." : "Pick a source image first." });
+        pushLine({ kind: "error", text: s2.template ? "Add your picture first." : s2.mode === "r2v" ? "Pick at least one reference first." : "Pick a source image first." });
         return;
       }
       if (flfMissingStart2()) {
@@ -7638,7 +8007,15 @@ ${"=".repeat(48)}
       reprice();
     };
     const prefill = (o) => {
+      if (o && o.template !== void 0) {
+        const want = o.template && String(o.template.toolId || o.template.tool_id || "");
+        const t = want ? catalogTemplates(catRef.current).find((x) => x.toolId === want) : null;
+        pendingTpl.current = want && !catRef.current ? want : "";
+        o = { ...o, template: t || null };
+      }
       const r = applyPrefill(st.current, o);
+      qPinned.current = !!(o && o.quality != null);
+      followQuality();
       syncPlaceholder();
       if (r.setPrompt != null) promptSet(r.setPrompt);
       rerender();
@@ -7693,6 +8070,10 @@ ${"=".repeat(48)}
     const isR2v = s.mode === "r2v";
     const canGo = !s.hostBusy && !s.rendering && probe.canSubmit;
     const warn = s.model === "v4.0" ? "V4.0 full \u2014 ~2.5\xD7 Lite" : "";
+    const audioOn = audioOffered(s);
+    const lenRange = durationRange(s.model, inputSeconds(s));
+    const lenId = "mgd-len-" + (loomCtx ? "loom" : inDock ? "dock" : "inline");
+    const templates = catalogTemplates(catRef.current);
     const cardsOn = !inDock || dock.expanded !== false;
     let cardPrompt = "";
     try {
@@ -7704,10 +8085,11 @@ ${"=".repeat(48)}
     const probeAnswer = (k) => probe.verdict && probe.verdict.settled && probe.verdict.pricedKey === k && probe.response ? probe.response : void 0;
     const cards = modelCards(s, {
       prompt: cardPrompt,
+      order: catalogOrder(catRef.current),
       price: (k) => k === ownKey ? probeAnswer(k) : cardAnswers.current.has(k) ? cardAnswers.current.get(k) : void 0
     });
     useEffect(() => {
-      if (!cardsOn || cardBusy.current) return;
+      if (!cardsOn || cardBusy.current || sliding.current) return;
       const next = pendingPrices(cards, s.duration, (k) => k === ownKey || cardAnswers.current.has(k))[0];
       if (!next) return;
       cardBusy.current = true;
@@ -7778,9 +8160,10 @@ ${"=".repeat(48)}
         if (raf) cancelAnimationFrame(raf);
       };
     }, [cardCount2]);
+    const tpl = s.template || null;
     const shotModes = ["i2v", "flf", "r2v"].map((v) => {
-      const ok = allowedModes.indexOf(v) >= 0;
-      return { v, ok, label: SHOT_LABEL[v], title: ok ? SHOT_LABEL[v] : SHOT_LABEL[v] + " needs the V4.0 pair" };
+      const ok = allowedModes.indexOf(v) >= 0 && (!tpl || v === "r2v");
+      return { v, ok, label: SHOT_LABEL[v], title: ok ? SHOT_LABEL[v] : tpl ? SHOT_LABEL[v] + " \u2014 set by the template" : SHOT_LABEL[v] + " needs the V4.0 pair" };
     });
     const removeSlot = (bank, i) => {
       const cur2 = st.current;
@@ -7810,7 +8193,34 @@ ${"=".repeat(48)}
       item && badge ? /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-slot-tag" }, badge) : null
     );
     const banks = [];
-    if (isR2v) {
+    if (tpl) {
+      const roles = templateSlots(tpl);
+      const pics = Math.max(1, templatePictureCount(tpl));
+      for (let i = 0; i < pics; i++) {
+        const item = s.imgSlots[i] && s.imgSlots[i].media_id ? s.imgSlots[i] : null;
+        banks.push({
+          label: "Your picture" + (pics > 1 ? " " + (i + 1) : ""),
+          note: "face and body clearly visible",
+          slots: [slotBox({
+            key: "tp" + i,
+            item,
+            bank: "primary",
+            index: i,
+            caption: "+ image",
+            title: item ? "Your picture (click to remove)" : "Pick from your gallery"
+          })]
+        });
+      }
+      roles.forEach((x, i) => {
+        if (x.role !== "clip" && x.role !== "pixai-picture") return;
+        const clip2 = x.role === "clip";
+        banks.push({
+          label: clip2 ? "PixAI's clip" : "PixAI's picture",
+          note: "part of the template",
+          slots: [/* @__PURE__ */ react_global_shim_default.createElement("div", { key: "tf" + i, className: "mgd-slot fixed", title: (clip2 ? "PixAI's clip" : "PixAI's picture") + " \u2014 part of the template, sent as the template sets it" }, /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-slotcap" }, clip2 ? x.duration != null ? Math.round(x.duration) + " s" : "clip" : "PixAI"))]
+        });
+      });
+    } else if (isR2v) {
       const iv = bankView(s.imgSlots, 6);
       const imgs = iv.filled.map(({ item, index }, n) => slotBox({
         key: "img" + index,
@@ -7854,7 +8264,8 @@ ${"=".repeat(48)}
         title: s.slots[1] ? "End frame" : "Pick from your gallery"
       })] });
     }
-    const promptField = /* @__PURE__ */ react_global_shim_default.createElement(
+    const tplPrompt = !!(tpl && templateHasPixaiPrompt(tpl));
+    const promptField = /* @__PURE__ */ react_global_shim_default.createElement(react_global_shim_default.Fragment, null, /* @__PURE__ */ react_global_shim_default.createElement(
       "div",
       {
         ref: ceRef,
@@ -7863,9 +8274,10 @@ ${"=".repeat(48)}
         suppressContentEditableWarning: true,
         "data-placeholder": MODE_PH[s.mode],
         onInput: onCeInput,
-        onBlur: onCeBlur
+        onBlur: onCeBlur,
+        style: tplPrompt ? { display: "none" } : void 0
       }
-    );
+    ), tplPrompt ? /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-ce mgd-tplprompt" + (inDock ? " mgdock-prompt-ce" : ""), "aria-readonly": "true" }, tpl.prompt ? /* @__PURE__ */ react_global_shim_default.createElement(react_global_shim_default.Fragment, null, "Template prompt, PixAI's and read-only: \u201C", tpl.prompt, "\u201D") : "PixAI's prompt") : null);
     const negOn = modelTakes(s.model, "negative");
     const negativeField = /* @__PURE__ */ react_global_shim_default.createElement(
       "textarea",
@@ -7897,7 +8309,7 @@ ${"=".repeat(48)}
         balance: inDock ? dock.balance : void 0
       }
     );
-    const goIdle = isR2v ? "pick a reference first" : flfMissingStart2() ? "pick a start frame first" : "pick a picture first";
+    const goIdle = tpl ? "price shows with your picture" : isR2v ? "pick a reference first" : flfMissingStart2() ? "pick a start frame first" : "pick a picture first";
     const goButton = /* @__PURE__ */ react_global_shim_default.createElement(
       SpendButton,
       {
@@ -7913,7 +8325,7 @@ ${"=".repeat(48)}
         onPress: doGenerate
       }
     );
-    const topRow = inDock ? /* @__PURE__ */ react_global_shim_default.createElement(react_global_shim_default.Fragment, null, /* @__PURE__ */ react_global_shim_default.createElement("span", { className: "mgdock-modelchip static", title: "Video engine \u2014 set in the video settings" }, /* @__PURE__ */ react_global_shim_default.createElement("span", { className: "mgdock-chipph" }), /* @__PURE__ */ react_global_shim_default.createElement("span", null, chosenModel ? chosenModel.label : s.model)), /* @__PURE__ */ react_global_shim_default.createElement("span", { className: "mgdock-frames" }, SHOT_LABEL[s.mode] || s.mode, " \xB7 ", s.duration, "s"), ratioOffered(s) ? /* @__PURE__ */ react_global_shim_default.createElement(RatioPopover, { value: s.ratio, onPick: pickRatio }) : null, reuse && /* @__PURE__ */ react_global_shim_default.createElement(
+    const topRow = inDock ? /* @__PURE__ */ react_global_shim_default.createElement(react_global_shim_default.Fragment, null, /* @__PURE__ */ react_global_shim_default.createElement("span", { className: "mgdock-modelchip static", title: "Video engine \u2014 set in the video settings" }, /* @__PURE__ */ react_global_shim_default.createElement("span", { className: "mgdock-chipph" }), /* @__PURE__ */ react_global_shim_default.createElement("span", null, chosenModel ? chosenModel.label : s.model)), /* @__PURE__ */ react_global_shim_default.createElement("span", { className: "mgdock-frames" }, SHOT_LABEL[s.mode] || s.mode, " \xB7 ", s.duration, "s"), ratioOffered(s) ? /* @__PURE__ */ react_global_shim_default.createElement(RatioPopover, { value: s.ratio, ratios: ratiosFor(s.model), onPick: pickRatio }) : null, reuse && /* @__PURE__ */ react_global_shim_default.createElement(
       "button",
       {
         type: "button",
@@ -7932,18 +8344,20 @@ ${"=".repeat(48)}
       st.current.quality = v;
       rerender();
       reprice();
+      saveQuality(v);
     } }, l))), /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-chan" }, /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-seg", role: "radiogroup", "aria-label": "Channel" }, [["normal", "Normal"], ["enhanced", "Private"]].map(([v, l]) => /* @__PURE__ */ react_global_shim_default.createElement("button", { key: v, type: "button", role: "radio", "aria-checked": s.channel === v, className: "mgd-channel" + (s.channel === v ? " on" : ""), onClick: () => {
       if (st.current.channel === v) return;
       st.current.channel = v;
       rerender();
       reprice();
       emit7("mg-channel-commit", { isPrivate: v === "enhanced" });
-    } }, l))), /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-chancap" }, s.channel === "enhanced" ? /* @__PURE__ */ react_global_shim_default.createElement(react_global_shim_default.Fragment, null, /* @__PURE__ */ react_global_shim_default.createElement(Icon, { name: "crown" }), " ") : null, CHANNEL_CAP[s.channel])), /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-sws" }, /* @__PURE__ */ react_global_shim_default.createElement("label", { className: "mgd-sw", title: "Spoken lines in the prompt become voiceover" }, /* @__PURE__ */ react_global_shim_default.createElement(
+    } }, l))), /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-chancap" }, s.channel === "enhanced" ? /* @__PURE__ */ react_global_shim_default.createElement(react_global_shim_default.Fragment, null, /* @__PURE__ */ react_global_shim_default.createElement(Icon, { name: "crown" }), " ") : null, CHANNEL_CAP[s.channel])), /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-sws" }, /* @__PURE__ */ react_global_shim_default.createElement("label", { className: "mgd-sw" + (audioOn ? "" : " off"), title: audioOn ? "Spoken lines in the prompt become voiceover" : "Generate audio \u2014 set by the template" }, /* @__PURE__ */ react_global_shim_default.createElement(
       "input",
       {
         type: "checkbox",
         className: "mgd-audio",
-        checked: s.audioGen,
+        checked: audioOn && s.audioGen,
+        disabled: !audioOn,
         onChange: (e) => {
           st.current.audioGen = e.target.checked;
           rerender();
@@ -7964,7 +8378,7 @@ ${"=".repeat(48)}
           emit7("mg-helper-commit", { videoHelper: e.target.checked });
         }
       }
-    ), /* @__PURE__ */ react_global_shim_default.createElement("span", { className: "mgd-swtrack" }, /* @__PURE__ */ react_global_shim_default.createElement("i", null)), /* @__PURE__ */ react_global_shim_default.createElement("span", { className: "mgd-swlab" }, "Video prompt helper")), s.audioGen ? /* @__PURE__ */ react_global_shim_default.createElement(
+    ), /* @__PURE__ */ react_global_shim_default.createElement("span", { className: "mgd-swtrack" }, /* @__PURE__ */ react_global_shim_default.createElement("i", null)), /* @__PURE__ */ react_global_shim_default.createElement("span", { className: "mgd-swlab" }, "Video prompt helper")), audioOn && s.audioGen ? /* @__PURE__ */ react_global_shim_default.createElement(
       "select",
       {
         className: "mgd-sel mgd-lang",
@@ -7978,7 +8392,23 @@ ${"=".repeat(48)}
         }
       },
       AUDIO_LANGS.map(([v, l]) => /* @__PURE__ */ react_global_shim_default.createElement("option", { key: v, value: v }, l))
-    ) : null)), /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-lower" }, /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-slab", style: { animationDelay: "0ms" } }, /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-sec" }, "Shot mode"), /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-seg", role: "tablist" }, shotModes.map((sm) => /* @__PURE__ */ react_global_shim_default.createElement(
+    ) : null)), templates.length ? /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-slab mgd-tplslab", style: { animationDelay: "0ms" } }, /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-hd" }, /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-sec" }, "Templates \xB7 ", templates.length), /* @__PURE__ */ react_global_shim_default.createElement("span", { className: "mgd-rng" }, "scroll for more")), /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-shelf", role: "group", "aria-label": "Video templates", onKeyDown: onShelfKey }, templates.map((t, i) => {
+      const cur2 = !!(tpl && tpl.toolId === t.toolId);
+      return /* @__PURE__ */ react_global_shim_default.createElement(
+        "button",
+        {
+          key: t.toolId,
+          type: "button",
+          className: "mgd-tpl" + (cur2 ? " cur" : ""),
+          "aria-pressed": cur2,
+          title: t.name + " \xB7 " + (t.engineLabel || t.engine) + (cur2 ? " \u2014 applied (click to remove)" : ""),
+          onClick: () => pickTemplate(t)
+        },
+        t.art ? /* @__PURE__ */ react_global_shim_default.createElement("img", { className: "mgd-tplart", src: t.art, alt: "", decoding: "async" }) : /* @__PURE__ */ react_global_shim_default.createElement("i", { className: "mgd-tplart", style: { background: "linear-gradient(140deg," + TPL_GRADS[i % TPL_GRADS.length] + ")" } }),
+        /* @__PURE__ */ react_global_shim_default.createElement("b", null, t.name),
+        /* @__PURE__ */ react_global_shim_default.createElement("span", null, t.engineLabel || t.engine, t.membershipTier ? " \xB7 " + t.membershipTier : "")
+      );
+    }))) : null, tpl ? /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-applied" }, "Template ", /* @__PURE__ */ react_global_shim_default.createElement("b", null, tpl.name), " \xB7 ", tpl.engineLabel || (chosenModel ? chosenModel.label : s.model), /* @__PURE__ */ react_global_shim_default.createElement("span", { className: "mgd-lockline" }, "Model set by the template"), /* @__PURE__ */ react_global_shim_default.createElement("button", { type: "button", className: "mgd-x", onClick: removeTemplate2 }, "Remove")) : null, /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-lower" }, /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-slab", style: { animationDelay: "0ms" } }, /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-sec" }, "Shot mode"), /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-seg", role: "tablist" }, shotModes.map((sm) => /* @__PURE__ */ react_global_shim_default.createElement(
       "button",
       {
         key: sm.v,
@@ -7993,7 +8423,7 @@ ${"=".repeat(48)}
         }
       },
       sm.label
-    ))), s.modeNote ? /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-modenote" }, s.modeNote) : null, /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-banks" }, banks.map((b) => /* @__PURE__ */ react_global_shim_default.createElement("div", { key: b.label, className: "mgd-bank" }, /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-bankhd" }, /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-banklbl" }, b.label), b.note ? /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-banknote" }, b.note) : null), /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-slots" }, b.slots))), isR2v ? /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-bank" }, /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-bankhd" }, /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-banklbl" }, "Audio reference"), /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-banknote" }, "WAV \u226415MB")), /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-slots" }, s.audSlot && s.audSlot.uploading ? /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-slot", title: "Uploading " + s.audSlot.uploading }, /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-slotcap" }, "uploading\u2026")) : s.audSlot ? /* @__PURE__ */ react_global_shim_default.createElement(
+    ))), s.modeNote ? /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-modenote" }, s.modeNote) : null, /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-banks" }, banks.map((b) => /* @__PURE__ */ react_global_shim_default.createElement("div", { key: b.label, className: "mgd-bank" }, /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-bankhd" }, /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-banklbl" }, b.label), b.note ? /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-banknote" }, b.note) : null), /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-slots" }, b.slots))), isR2v && !tpl ? /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-bank" }, /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-bankhd" }, /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-banklbl" }, "Audio reference"), /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-banknote" }, "WAV \u226415MB")), /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-slots" }, s.audSlot && s.audSlot.uploading ? /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-slot", title: "Uploading " + s.audSlot.uploading }, /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-slotcap" }, "uploading\u2026")) : s.audSlot ? /* @__PURE__ */ react_global_shim_default.createElement(
       "div",
       {
         className: "mgd-slot filled audio",
@@ -8020,51 +8450,40 @@ ${"=".repeat(48)}
           if (f) uploadAudio(f);
         }
       }
-    ), !inDock && !loomCtx && ratioOffered(s) ? /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-ratioblock" }, /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-sec" }, "Aspect ratio"), /* @__PURE__ */ react_global_shim_default.createElement(RatioGrid, { value: s.ratio, onPick: pickRatio, big: true })) : null, /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-cam-wrap" + (isR2v ? " hid" : ""), "aria-hidden": isR2v || void 0 }, /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-sec" }, "Camera"), /* @__PURE__ */ react_global_shim_default.createElement("select", { className: "mgd-sel mgd-cam", value: s.camera, tabIndex: isR2v ? -1 : void 0, disabled: !modelTakes(s.model, "camera"), title: modelTakes(s.model, "camera") ? void 0 : "Camera \u2014 not used by this engine (kept, not sent)", onChange: (e) => {
+    ), !inDock && !loomCtx && ratioOffered(s) ? /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-ratioblock" }, /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-sec" }, "Aspect ratio"), /* @__PURE__ */ react_global_shim_default.createElement(RatioGrid, { value: s.ratio, ratios: ratiosFor(s.model), onPick: pickRatio, big: true })) : null, /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-cam-wrap" + (isR2v ? " hid" : ""), "aria-hidden": isR2v || void 0 }, /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-sec" }, "Camera"), /* @__PURE__ */ react_global_shim_default.createElement("select", { className: "mgd-sel mgd-cam", value: s.camera, tabIndex: isR2v ? -1 : void 0, disabled: !modelTakes(s.model, "camera"), title: modelTakes(s.model, "camera") ? void 0 : "Camera \u2014 not used by this engine (kept, not sent)", onChange: (e) => {
       st.current.camera = e.target.value;
       rerender();
       reprice();
-    } }, CAMERA_OPTS.map(([v, l]) => /* @__PURE__ */ react_global_shim_default.createElement("option", { key: v, value: v }, l)))))), /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-slab", style: { animationDelay: "60ms" } }, /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-enghd mgd-mchd" }, /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-sec" }, "Models \xB7 this picture"), /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-seg mgd-mcseg", role: "radiogroup", "aria-label": "Length" }, CARD_LENGTHS.indexOf(s.duration) < 0 && /* @__PURE__ */ react_global_shim_default.createElement(
-      "span",
+    } }, CAMERA_OPTS.map(([v, l]) => /* @__PURE__ */ react_global_shim_default.createElement("option", { key: v, value: v }, l)))))), /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-slab", style: { animationDelay: "60ms" } }, /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-enghd mgd-mchd" }, /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-sec" }, "Models \xB7 this picture"), /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-len" }, /* @__PURE__ */ react_global_shim_default.createElement("label", { className: "mgd-rng", htmlFor: lenId }, "Length"), /* @__PURE__ */ react_global_shim_default.createElement(
+      "input",
       {
-        role: "radio",
-        "aria-checked": "true",
-        "aria-readonly": "true",
-        className: "mgd-lenchip on",
-        title: s.duration + " seconds (this run's length; pick 5, 10 or 15 to change it)"
-      },
-      s.duration,
-      "s"
-    ), CARD_LENGTHS.map((d) => {
-      const ok = durationAllowed(s.model, d);
-      return /* @__PURE__ */ react_global_shim_default.createElement(
-        "button",
-        {
-          key: d,
-          type: "button",
-          role: "radio",
-          "aria-checked": d === s.duration,
-          "aria-disabled": !ok,
-          className: (d === s.duration ? "on" : "") + (ok ? "" : " off"),
-          title: d + " seconds" + (ok ? "" : " \u2014 not on this engine"),
-          onClick: () => pickDuration(d)
-        },
-        d,
-        "s"
-      );
-    }))), /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-mcards", role: "radiogroup", "aria-label": "Video model", ref: mcardsRef }, groupCards(cards).map((g) => /* @__PURE__ */ react_global_shim_default.createElement("div", { key: g.key, className: "mgd-fam" }, /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-fh" }, /* @__PURE__ */ react_global_shim_default.createElement("span", null, g.label), /* @__PURE__ */ react_global_shim_default.createElement("small", null, g.cards.length, " ", g.cards.length > 1 ? "models" : "model")), /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-grid2" }, g.cards.map((c) => /* @__PURE__ */ react_global_shim_default.createElement(
+        type: "range",
+        id: lenId,
+        className: "mgd-lenrange",
+        min: lenRange.stops ? lenRange.stops[0] : lenRange.lo,
+        max: lenRange.stops ? lenRange.stops[lenRange.stops.length - 1] : lenRange.hi,
+        step: lenRange.stops ? lenRange.stops.length === 2 ? lenRange.stops[1] - lenRange.stops[0] : 1 : lenRange.step,
+        value: s.duration,
+        "aria-label": "Length in seconds",
+        "aria-valuetext": s.duration + " seconds",
+        onChange: (e) => slideTo(e.target.value),
+        onKeyDown: onSlideKey
+      }
+    ), /* @__PURE__ */ react_global_shim_default.createElement("span", { className: "mgd-lenread" }, s.duration, " s"), /* @__PURE__ */ react_global_shim_default.createElement("span", { className: "mgd-rng" }, rangeText(lenRange), " on ", chosenModel ? chosenModel.label : s.model))), /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-mcards", role: "radiogroup", "aria-label": "Video model", ref: mcardsRef }, groupCards(cards).map((g) => /* @__PURE__ */ react_global_shim_default.createElement("div", { key: g.key, className: "mgd-fam" }, /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-fh" }, /* @__PURE__ */ react_global_shim_default.createElement("span", null, g.label), /* @__PURE__ */ react_global_shim_default.createElement("small", null, g.cards.length, " ", g.cards.length > 1 ? "models" : "model")), /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-grid2" }, g.cards.map((c) => /* @__PURE__ */ react_global_shim_default.createElement(
       "div",
       {
         key: c.value,
         role: "radio",
         "aria-checked": c.inUse,
-        className: "mgd-mcard" + (c.inUse ? " cur" : ""),
+        "aria-disabled": c.locked || void 0,
+        className: "mgd-mcard" + (c.inUse ? " cur" : "") + (c.locked ? " lock" : ""),
         "data-model": c.value
       },
-      /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-mcrow" }, /* @__PURE__ */ react_global_shim_default.createElement("span", { className: "mgd-mct" }, c.label), c.inUse ? /* @__PURE__ */ react_global_shim_default.createElement("span", { className: "mgd-mcuse on" }, "in use") : /* @__PURE__ */ react_global_shim_default.createElement("button", { type: "button", className: "mgd-mcuse", "data-model": c.value, onClick: () => pickVideoModel(c.value) }, "Use this")),
+      /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-mcrow" }, /* @__PURE__ */ react_global_shim_default.createElement("span", { className: "mgd-mct" }, c.label), c.inUse ? /* @__PURE__ */ react_global_shim_default.createElement("span", { className: "mgd-mcuse on" }, "in use") : c.locked ? /* @__PURE__ */ react_global_shim_default.createElement("span", { className: "mgd-mcuse" }, "set by template") : /* @__PURE__ */ react_global_shim_default.createElement("button", { type: "button", className: "mgd-mcuse", "data-model": c.value, onClick: () => pickVideoModel(c.value) }, "Use this")),
       /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-mccaps" }, c.caps.map(([t, kind]) => /* @__PURE__ */ react_global_shim_default.createElement("span", { key: t, className: "mgd-cap" + (kind ? " " + kind : "") }, t))),
       /* @__PURE__ */ react_global_shim_default.createElement("span", { className: "mgd-mcm" }, c.modes),
-      /* @__PURE__ */ react_global_shim_default.createElement("span", { className: "mgd-mcm mgd-mcprice" }, c.line),
+      /* @__PURE__ */ react_global_shim_default.createElement("span", { className: "mgd-mcm" }, c.range),
+      /* @__PURE__ */ react_global_shim_default.createElement("span", { className: "mgd-mcm mgd-mcprice" + (c.lineNo ? " no" : "") }, c.line),
       /* @__PURE__ */ react_global_shim_default.createElement("span", { className: "mgd-mcm mgd-mccover" + (c.cover.ok ? " ok" : "") }, c.cover.text)
     )))))), loomCtx ? /* @__PURE__ */ react_global_shim_default.createElement(
       "button",
@@ -8608,11 +9027,11 @@ ${"=".repeat(48)}
 
   // ../gallery/src/notify/jobs.js
   var seen = {};
-  var pending = {};
+  var pending2 = {};
   function clearPending2(id) {
-    const p = pending[id];
+    const p = pending2[id];
     if (p && p.timer) clearTimeout(p.timer);
-    delete pending[id];
+    delete pending2[id];
   }
   function register(id, label, count2) {
     if (!id || seen[id]) return;
@@ -8626,11 +9045,11 @@ ${"=".repeat(48)}
     poll(id, cb);
   }
   function poll(id, cb, startedAt, tier) {
-    const existing = pending[id];
+    const existing = pending2[id];
     if (existing && existing.inflight) return;
     const t0 = startedAt || Date.now();
     const from = tier || "normal";
-    const p = pending[id] || (pending[id] = {});
+    const p = pending2[id] || (pending2[id] = {});
     p.cb = cb;
     p.t0 = t0;
     p.timer = null;
@@ -8647,13 +9066,13 @@ ${"=".repeat(48)}
         return;
       }
       if (cb && c.tier !== from && (c.tier === "slow" || c.tier === "stale")) cb(c.tier, d || {});
-      if (pending[id]) {
-        pending[id].nextTier = c.tier;
-        pending[id].timer = setTimeout(() => poll(id, cb, t0, c.tier), floorMs ? Math.max(c.ms, floorMs) : c.ms);
+      if (pending2[id]) {
+        pending2[id].nextTier = c.tier;
+        pending2[id].timer = setTimeout(() => poll(id, cb, t0, c.tier), floorMs ? Math.max(c.ms, floorMs) : c.ms);
       }
     }
     fetch("/api/task-status?task_id=" + encodeURIComponent(id)).then((r) => r.json()).then((d) => {
-      if (pending[id]) pending[id].inflight = false;
+      if (pending2[id]) pending2[id].inflight = false;
       if (d.phase === "done") {
         try {
           if (cb) cb("done", d);
@@ -8674,14 +9093,14 @@ ${"=".repeat(48)}
         again(d, 0);
       }
     }).catch(() => {
-      if (pending[id]) pending[id].inflight = false;
+      if (pending2[id]) pending2[id].inflight = false;
       again(null, 4e3);
     });
   }
   function wakePending() {
     if (typeof document !== "undefined" && document.visibilityState && document.visibilityState !== "visible") return;
-    for (const id in pending) {
-      const p = pending[id];
+    for (const id in pending2) {
+      const p = pending2[id];
       if (!p || p.inflight || !p.timer) continue;
       clearTimeout(p.timer);
       p.timer = null;
@@ -13418,17 +13837,17 @@ ${"=".repeat(48)}
 
   // ../gallery/src/lib/brokenFilesNav.js
   var opener = null;
-  var pending2 = null;
+  var pending3 = null;
   var subs8 = /* @__PURE__ */ new Set();
   function openBrokenFiles(chip) {
-    pending2 = chip || "all";
+    pending3 = chip || "all";
     subs8.forEach((fn) => {
       try {
-        fn(pending2);
+        fn(pending3);
       } catch {
       }
     });
-    if (opener) opener(pending2);
+    if (opener) opener(pending3);
   }
 
   // ../gallery/src/notify/ActivityRow.jsx
@@ -15818,6 +16237,28 @@ label.lv-libaddbtn:hover{color:var(--lavender);}
           };
           a.c.id === "__draft__" ? setDraftCard(apply) : setCard(a.a.id, a.c.id, apply);
         });
+        el.addEventListener("mg-template-commit", (e) => {
+          const a = activeRef.current;
+          if (!a) return;
+          const r = e.detail.recipe;
+          const recipe = r && (r.recipe_id || r.id) && (r.tool_id || r.toolId) ? {
+            recipe_id: String(r.recipe_id || r.id),
+            tool_id: String(r.tool_id || r.toolId),
+            name: String(r.name || ""),
+            model: String(r.model || e.detail.model || "")
+          } : null;
+          const model = String(e.detail.model || "");
+          const apply = (c) => {
+            const next = {
+              ...c,
+              recipe,
+              ...model ? { videoModel: model } : {},
+              ...e.detail.duration != null ? { duration: e.detail.duration } : {}
+            };
+            return recipe && drawerModeFor2(c.mode) !== "r2v" ? setShotMode(next, "R2V") : next;
+          };
+          a.c.id === "__draft__" ? setDraftCard(apply) : setCard(a.a.id, a.c.id, apply);
+        });
         el.addEventListener("mg-channel-commit", (e) => {
           const a = activeRef.current;
           if (!a) return;
@@ -16153,15 +16594,15 @@ label.lv-libaddbtn:hover{color:var(--lavender);}
     };
     const flushDrawerPrompt = (el, outId) => {
       if (!el || !outId || !el.flushPromptEdit) return;
-      const pending3 = el.flushPromptEdit();
-      if (pending3 == null) return;
+      const pending4 = el.flushPromptEdit();
+      if (pending4 == null) return;
       const isDraft = outId === "__draft__";
       const outEntry = isDraft ? { a: { id: "__draft__" }, c: draftCard, code: "Draft" } : entries.find((e) => e.c.id === outId);
       if (!outEntry) return;
       const already = !!outEntry.c.promptOverride;
       const composed = already ? null : shotText(gatedEntry(outEntry), project, imgSrc);
-      if (already || pending3 !== composed) {
-        const apply = (c) => setPromptOverride(c, pending3);
+      if (already || pending4 !== composed) {
+        const apply = (c) => setPromptOverride(c, pending4);
         isDraft ? setDraftCard(apply) : setCard(outEntry.a.id, outId, apply);
       }
     };
@@ -16186,6 +16627,9 @@ label.lv-libaddbtn:hover{color:var(--lavender);}
         video_model: engineOf(active.c),
         is_private: !!active.c.isPrivate,
         prompt_helper: !!active.c.videoHelper,
+        // The shot's template, back to the drawer (DESIGN_3.24 5.5): always stated, so a shot with
+        // none clears the last shot's. The drawer applies its catalog's copy by tool id.
+        template: shotTemplate(active.c) ? { tool_id: shotTemplate(active.c).tool_id, recipe_id: shotTemplate(active.c).recipe_id } : null,
         same_shot: sameShot,
         images: [],
         video_refs: [],
@@ -16229,6 +16673,8 @@ label.lv-libaddbtn:hover{color:var(--lavender);}
       active.c.videoModel,
       active.c.isPrivate,
       active.c.videoHelper,
+      // The shot's template (3.24): a pick or Remove echoes once, like the engine.
+      active.c.recipe,
       // A NEW drawer node (G2: every open of the right panel) and this shot's own thumbnails
       // landing (G) -- see drawerEpoch and shotThumbKey above.
       drawerEpoch,
@@ -17473,14 +17919,14 @@ label.lv-libaddbtn:hover{color:var(--lavender);}
       {
         className: "lv-genall",
         onClick: () => {
-          const pending3 = genDrawerRef.current && genDrawerRef.current.flushPromptEdit ? genDrawerRef.current.flushPromptEdit() : null;
+          const pending4 = genDrawerRef.current && genDrawerRef.current.flushPromptEdit ? genDrawerRef.current.flushPromptEdit() : null;
           let liveEntries = entries;
-          if (pending3 != null && activeRef.current) {
+          if (pending4 != null && activeRef.current) {
             const a = activeRef.current;
             const already = !!a.c.promptOverride;
             const composed = already ? null : shotText(gatedEntry(a), project, imgSrc);
-            if (already || pending3 !== composed) {
-              const patchedCard = setPromptOverride(a.c, pending3);
+            if (already || pending4 !== composed) {
+              const patchedCard = setPromptOverride(a.c, pending4);
               liveEntries = entries.map((e) => e.c.id === a.c.id ? { ...e, c: patchedCard } : e);
               a.c.id === "__draft__" ? setDraftCard(() => patchedCard) : setCard(a.a.id, a.c.id, () => patchedCard);
             }
@@ -18813,7 +19259,9 @@ label.lv-libaddbtn:hover{color:var(--lavender);}
       // The shot's engine, Channel and helper all ride the priced payload (issue #90).
       dfLive && dfLive.c.videoModel,
       dfLive && dfLive.c.isPrivate,
-      dfLive && dfLive.c.videoHelper
+      dfLive && dfLive.c.videoHelper,
+      // ...and so does its template (3.24).
+      dfLive && dfLive.c.recipe
     ]);
     const genSubmit = async () => {
       if (!dfLive || genSubmitting) return;
@@ -21934,6 +22382,7 @@ Generate anyway?`)) return { go: false };
     const POLL_STALE_AT_MS = 90 * 60 * 1e3;
     const POLL_STALE_MS = 3 * 60 * 1e3;
     const POLL_CEILING_MS = 6 * 60 * 60 * 1e3;
+    const cardOfId = (cardId) => cardId === "__draft__" ? draftCardRef && draftCardRef.current : ((projectRef.current || {}).acts || []).flatMap((a) => a && a.cards || []).find((x) => x && x.id === cardId);
     const pollShot = (cardId, tid, existingStartedAt, boardId) => {
       const key = String(tid);
       if (pollingRef.current.has(key)) return;
@@ -21944,7 +22393,7 @@ Generate anyway?`)) return { go: false };
         pollingRef.current.delete(key);
         delete resumedRef.current[key];
       };
-      if (onBoard()) setGenState((s) => ({ ...s, [cardId]: { phase: "running", msg: "Rendering\u2026 (task " + String(tid).slice(-6) + ")" } }));
+      if (onBoard()) setGenState((s) => ({ ...s, [cardId]: { phase: "running", msg: renderingLine(cardOfId(cardId), tid) } }));
       const startedAt = existingStartedAt || Date.now();
       const pause = () => {
         pollingRef.current.delete(key);
@@ -22172,7 +22621,7 @@ Generate anyway?`)) return { go: false };
       if (d.card_id === "__draft__") {
         draftTasksRef.current[String(d.task_id)] = draftSubmitsRef.current[String(d.submit_id)] || {};
         delete draftSubmitsRef.current[String(d.submit_id)];
-        setGenState((s) => ({ ...s, __draft__: { phase: "running", msg: "Rendering\u2026 (task " + String(d.task_id).slice(-6) + ")" } }));
+        setGenState((s) => ({ ...s, __draft__: { phase: "running", msg: renderingLine(draftCardRef && draftCardRef.current, d.task_id) } }));
         if (submitted && setDraftCard) setDraftCard((c) => submitted !== c.mode ? setShotMode(c, submitted) : c);
         return;
       }
@@ -22184,7 +22633,7 @@ Generate anyway?`)) return { go: false };
         const a = adoptTask(cc, d.submit_id, d.task_id);
         return submitted && submitted !== a.mode ? setShotMode(a, submitted) : a;
       });
-      setGenState((s) => ({ ...s, [card.id]: { phase: "running", msg: "Rendering\u2026 (task " + String(d.task_id).slice(-6) + ")" } }));
+      setGenState((s) => ({ ...s, [card.id]: { phase: "running", msg: renderingLine(card, d.task_id) } }));
     }, []);
     const onVideoResult = useCallback2((detail) => {
       const d = detail || {};
@@ -22661,7 +23110,7 @@ ${emptyPromptShots.length} shot(s) have no prompt text yet: ${emptyPromptShots.m
       return () => clearTimeout(priceDebounceRef.current);
     }, [notDoneFp]);
     const refreshEstimate = useCallback2(() => notDone.forEach((e) => ensurePriced(e, true)), [notDone, ensurePriced]);
-    const pending3 = notDone.filter((e) => {
+    const pending4 = notDone.filter((e) => {
       const r = priceCache[e.c.id];
       return !r || r.loading;
     }).length;
@@ -22669,7 +23118,7 @@ ${emptyPromptShots.length} shot(s) have no prompt text yet: ${emptyPromptShots.m
       const r = priceCache[e.c.id];
       return r && !r.loading;
     }).map((e) => priceCache[e.c.id].pr);
-    const costEstimate = { ...tallyPrices(settled), pending: pending3, notDoneCount: notDone.length };
+    const costEstimate = { ...tallyPrices(settled), pending: pending4, notDoneCount: notDone.length };
     const [spendSends, setSpendSends] = useState2([]);
     const [spendStatus, setSpendStatus] = useState2("loading");
     const collectedSpend = useMemo2(() => collectSpendMids(project), [project]);

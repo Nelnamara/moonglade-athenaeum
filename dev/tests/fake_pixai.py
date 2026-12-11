@@ -197,11 +197,16 @@ class FakePixAI:
             raise core.LocalRefusal("no create route named {!r}".format(kind))
         if kind in CREATE_WEB_JWT_KINDS and self.auth_kind != "web-jwt":
             raise core.LocalRefusal("this runs only on the website sign-in")
-        inner = gen_params.rest_wire(kind, body)
-        final = {"parameters": inner} if kind in CREATE_WRAPPED_KINDS else inner
+        # The real door's own steps (3.24): the template gate, then final_body -- the known
+        # drops, the wrapper on image/edit/video, the flatten on refvideo -- then the guard.
+        gen_params.check_video_recipes(kind, body)
+        final = gen_params.final_body(kind, body)
         gen_params.check_wire(kind, final)
         call = self._record(verb="create", op=path, path=path, body=final)
         call.kind = kind
+        # the internal P after the known drops, as the observation step compares it
+        call.parameters = (final.get("parameters") if kind in CREATE_WRAPPED_KINDS
+                           else gen_params.rest_wire(kind, body))
         return self._resolve(path, "create route", call)
 
     def for_create(self, require=None):

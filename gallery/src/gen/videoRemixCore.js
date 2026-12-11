@@ -11,7 +11,7 @@
    NAME in video_model, which is tried first) -- so the row still feeds the engine resolve. */
 
 import {
-  MODELS, MODEL_MAXDUR, RATIO_MODELS, VIDEO_RATIOS, snapDuration, modelTakes,
+  MODELS, RATIO_MODELS, VIDEO_RATIOS, ratiosFor, durationRange, rangeTop, modelTakes,
   DEFAULT_MODEL, modelRetired, retiredNote,
 } from "./videoDrawerCore.js";
 
@@ -23,6 +23,8 @@ import {
 // catalog fix, so a catalog-only Remix of a tbkv clip resolves instead of reading "engine no
 // longer in the roster" (loom/test/video-roster-parity.test.js holds the two tables together).
 export const NUMERIC_TO_NAME = {
+  "2079432504955111333": "v4.2",
+  "2087325148297515304": "v4.2.1",
   "2003969750675682808": "v4.0.1",
   "2003968021137101826": "v4.0",
   "2054378086834851904": "tbkv1.0.1",
@@ -44,16 +46,24 @@ export function resolveEngine(raw) {
   return v;
 }
 
+// A stored length as whole seconds (a 10.04 s clip reads 10); applyPrefill's gate clamps it into
+// the engine's range. Every whole second is a length since 3.24, so nothing snaps to stops here.
+function wholeSeconds(d) {
+  const n = Number(d);
+  return isFinite(n) ? Math.round(n) : 5;
+}
+
 // A media id we hold -> the {media_id, thumb} shape refItem accepts.
 function libRef(mid) {
   return { media_id: String(mid), thumb: "/thumbs/" + String(mid) + ".jpg" };
 }
 
-// Push the clamp disclosure if the recipe's duration is above the resolved engine's cap.
-// applyModelGating (applyPrefill's LAST step) does the actual clamp; this only NAMES it, so a
-// 15s V4.0 shot remixed onto a 10s-cap engine reads "duration lowered to the engine's max".
+// Push the clamp disclosure if the recipe's duration is above the resolved engine's longest
+// (durationRange, 3.24). applyModelGating (applyPrefill's LAST step) does the actual clamp; this
+// only NAMES it, so a 15s V4.0 shot remixed onto a 10s engine reads "duration lowered to the
+// engine's max".
 function clampNote(prefill, engine, notes) {
-  const maxDur = MODEL_MAXDUR[engine] || 10;
+  const maxDur = rangeTop(durationRange(engine));
   if (prefill.duration != null && prefill.duration > maxDur) {
     notes.push("duration lowered to the engine's max");
   }
@@ -86,7 +96,7 @@ export function videoRemixFromRow(row, taskParams, now) {
       prefill.video_model = engine;
     }
     prefill.mode = "i2v";                       // shot mode is not a catalog column (§2.2)
-    if (row.video_duration) prefill.duration = snapDuration(row.video_duration);
+    if (row.video_duration) prefill.duration = wholeSeconds(row.video_duration);
     if (row.video_mode) prefill.quality = row.video_mode;   // i2vPro.mode column, when present
     if (row.source_media_id) prefill.images = [libRef(row.source_media_id)];
     if (row.negative_prompt) prefill.negative = row.negative_prompt;
@@ -108,7 +118,7 @@ export function videoRemixFromRow(row, taskParams, now) {
   }
   prefill.mode = tp.kind || "i2v";
   const dur = (tp.duration != null && tp.duration !== "") ? tp.duration : row.video_duration;
-  if (dur != null && dur !== "") prefill.duration = snapDuration(dur);
+  if (dur != null && dur !== "") prefill.duration = wholeSeconds(dur);
   if (tp.quality) prefill.quality = tp.quality;
   prefill.camera = tp.camera || "unset";
   prefill.audio = !!tp.audio;
@@ -156,7 +166,8 @@ export function videoRemixFromRow(row, taskParams, now) {
   // engine in Multi-Reference -- so the chip names it before any spend. Anywhere else it could
   // only ride unseen, so it is left out and said so; PixAI infers the frame when it is omitted.
   if (tp.ratio && tp.ratio !== "adaptive" && VIDEO_RATIOS.indexOf(tp.ratio) >= 0) {
-    if (tp.kind === "r2v" && RATIO_MODELS[prefill.video_model]) prefill.ratio = tp.ratio;
+    if (tp.kind === "r2v" && RATIO_MODELS[prefill.video_model]
+      && ratiosFor(prefill.video_model).indexOf(tp.ratio) >= 0) prefill.ratio = tp.ratio;
     else notes.push("aspect ratio " + tp.ratio + " not carried — PixAI will infer it");
   }
 

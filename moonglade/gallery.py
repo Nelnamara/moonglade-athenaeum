@@ -488,13 +488,14 @@ def create_app(out_dir: Path):
     from moonglade import routes_generate as _routes_generate
     from moonglade import routes_import as _routes_import
     from moonglade import routes_loom as _routes_loom
+    from moonglade import routes_video as _routes_video
     ctx = _SimpleNamespace(build_stamp=build_stamp, db_path=db_path, out_dir=out_dir,
                            thumb_dir=thumb_dir)
     for _family in (
             _routes_gate, _web_threads, _routes_panel, _routes_delete, _routes_recipes,
             _routes_library, _routes_account, _routes_community, _routes_train, _routes_ach,
             _routes_mirror, _routes_branding, _web_loom_store, _routes_generate, _routes_import,
-            _routes_loom):
+            _routes_loom, _routes_video):
         _family.register(app, ctx)
 
     # Flask's own `static` endpoint is the one route this module does not define,

@@ -211,13 +211,15 @@ shipped bug.
   backend succeeded) submits and pays for a SECOND generation. `gql_adhoc`'s default is
   document-aware as a backstop (0 for a mutation, 3 for a query), but new spend paths call
   `gql_mutate` so the intent is reviewable. Guarded by `dev/tests/test_spend_no_retry.py`.
-- **Every image, edit, AI-Tools scene, enhance and Fix send goes through `PixAIClient.create()`
-  (the create door), never a hand-built request.** It makes ONE POST on PixAI's REST route for
-  that kind, with no retries argument and no loop; a lost answer comes back as
-  `CreateOutcomeUnknown` ("may have started"), which nothing re-sends. It checks `READ_ONLY`,
-  the kind, the identity and the final bytes before anything leaves. Video and reference video
-  are the exceptions: they still go through `gql_mutate()` as above. `gen_road.CREATE_ROAD` names
-  the road each kind rides, and `dev/tests/test_create_door.py` and `test_spend_no_retry.py` guard it.
+- **Every image, edit, video, reference video, AI-Tools scene, enhance and Fix send goes
+  through `PixAIClient.create()` (the create door), never a hand-built request.** It makes ONE
+  POST on PixAI's REST route for that kind, with no retries argument and no loop; a lost answer
+  comes back as `CreateOutcomeUnknown` ("may have started"), which nothing re-sends. It checks
+  `READ_ONLY`, the kind, the identity, the template rules and the final bytes before anything
+  leaves. Video (First frame, First & last) rides `/v2/task/create`; reference video and video
+  templates ride `/v2/reference-video/create` with the flat body PixAI's site sends. There is no
+  GraphQL create left: `gen_road.CREATE_ROAD` is "rest" for every kind, and
+  `dev/tests/test_create_door.py` and `test_spend_no_retry.py` guard it.
 - **`READ_ONLY` in config.json overrides `--confirm`/`--apply`.** Any new code path that
   submits a generation, submits a fix, deletes a task, or claims a reward must call
   `_check_read_only(...)` before the network call fires — it is not optional per-path opt-in,
@@ -281,10 +283,10 @@ single-image generation.
 
 No operation rides a saved (hash-only) request any more (#88, #89, #91, #92): every GraphQL read
 and write sends a full document through `gql_adhoc()`/`gql_mutate()`. Since 3.22 more of it is
-REST: the image, edit, AI-Tools scene, enhance and Fix creates go through the create door
-(`PixAIClient.create`), the whole-task and per-image deletes and the task read have `/v2` routes,
-and the Mirror's session renewal (`POST /v2/auth/refresh-token`, on the Mirror's own JWT, never
-the API key) is REST as well. Video and reference video, and most reads, are still GraphQL.
+REST: every create (image, edit, video, reference video, AI-Tools scene, enhance and Fix) goes
+through the create door (`PixAIClient.create`), the whole-task and per-image deletes and the task
+read have `/v2` routes, and the Mirror's session renewal (`POST /v2/auth/refresh-token`, on the
+Mirror's own JWT, never the API key) is REST as well. Most reads are still GraphQL.
 Symptoms of a site change are "Cannot query field…" on a document or a REST 4xx (a create the
 door's wire guard refuses before sending reads as a refusal naming the field), and the fix is in
 code, not in `config.json`. The monthly probe that finds the change first is
@@ -294,11 +296,11 @@ code, not in `config.json`. The monthly probe that finds the change first is
 
 ## Creating, the web suite, and feature history
 
-Creation is on two roads, one per kind (`gen_road.CREATE_ROAD`). Image, edit (Edit, Edit Pro
-multi-reference, Toolbox presets), AI-Tools scene, enhance and the hand/face Fix go through the
-create door, `PixAIClient.create`, on PixAI's REST routes, web and CLI alike. Video and
-reference video stay on the GraphQL `createGenerationTask` mutation over `gql_mutate`. There is
-no fallback between the roads and no setting to switch them. Every credit-spending path is
+Creation is on one road (`gen_road.CREATE_ROAD`, "rest" for every kind). Image, edit (Edit,
+Edit Pro multi-reference, Toolbox presets), video, reference video and video templates, AI-Tools
+scene, enhance and the hand/face Fix go through the create door, `PixAIClient.create`, on
+PixAI's REST routes, web and CLI alike. There is no GraphQL create, no fallback and no setting
+to switch roads. Every credit-spending path is
 preview-only until `--confirm` — see `../moonglade-internal/architecture.md`'s function reference for the
 per-command shapes and the **Quick command reference** below for usage. The Flask gallery
 is a full web creation suite (Generate drawer, Picker, The Loom, live-events push, Control

@@ -33,8 +33,19 @@ from moonglade import models as _models
 from moonglade import pricing as _pricing
 
 
-_GEN_MUTATION = ("mutation createGenerationTask($parameters: JSONObject!) {"
-                 " createGenerationTask(parameters: $parameters) { id } }")
+def __getattr__(name):
+    """`gen_road.VIDEO_RECIPES_READY` reads the door's one constant (pixai_client), so there is
+    never a second copy to flip (DESIGN_3.24 5.4)."""
+    if name == "VIDEO_RECIPES_READY":
+        from moonglade import pixai_client as _pc
+        return _pc.VIDEO_RECIPES_READY
+    raise AttributeError("module {!r} has no attribute {!r}".format(__name__, name))
+
+
+#: The video kinds (DESIGN_3.24 2.1): never resubmitted on any refusal (2.5, review 13).
+VIDEO_KINDS = ("video", "refvideo")
+
+
 def priority_for_submit(params):
     """Downgrade a Turbo request to Low once PixAI has told us this account can't use it.
 
@@ -411,13 +422,13 @@ def submit_generation(session, params, *, on_send=None, exact=False, kind="image
     """Submit one generation and return the task id immediately -- no wait, no download. The
     card (if any) must already be attached to `params`. Raises on no id.
 
-    THE ROAD (3.22, DESIGN_3.22 2.11): `kind` ("image", "edit", "video"; the caller's own mode,
-    never read off the parameters) picks CREATE_ROAD's road. On "rest" the one send is the
-    create door (core._create), and its answer goes through the observation step
-    (_observe_created, fail-soft) and to `on_created(answer)`; on "graphql" it is
-    createGenerationTask through gql_mutate, as before. Both resubmits below are keyed on
-    PixAI's CODES (_names_inference_profile, _is_turbo_refusal), never on message text, and
-    fire only after a definite refusal.
+    THE ROAD (3.22, DESIGN_3.22 2.11; 3.24): `kind` ("image", "edit", "video", "refvideo"; the
+    road the caller built, never read off the parameters) names the create door's route. Every
+    kind rides the door (core._create) since 3.24 -- there is no GraphQL create -- and its answer
+    goes through the observation step (_observe_created, fail-soft, on the door's final body)
+    and to `on_created(answer)`. Both resubmits below are keyed on PixAI's CODES
+    (_names_inference_profile, _is_turbo_refusal), never on message text, fire only after a
+    definite refusal, and never for a video kind (DESIGN_3.24 2.5).
 
     Session M (BUILD-w5-m s3.4): `on_send(variables)` is called immediately before each
     mutation with a deep COPY of what is about to go out -- observation only: its return is
@@ -438,19 +449,21 @@ def submit_generation(session, params, *, on_send=None, exact=False, kind="image
     comment). Only params built by _gen_parameters ever carry inferenceProfile, so this
     is a silent no-op for every other caller (edit/enhance/video params never set it).
 
-    The submit goes through `gql_mutate`, NOT `gql_adhoc`: a createGenerationTask that is
-    transparently re-POSTed after a lost response is a second generation and a second
-    charge. The inferenceProfile re-submit below is a different thing and is safe -- it
-    only fires on a PixAIError, which means PixAI answered with a GraphQL error and
-    REJECTED the task, so there is nothing created and nothing charged to duplicate.
+    The door makes ONE POST and has no retries: a create re-POSTed after a lost response is a
+    second generation and a second charge. The inferenceProfile re-submit below is a different
+    thing and is safe -- it only fires on a definite refusal, which means PixAI REJECTED the
+    task, so there is nothing created and nothing charged to duplicate.
 
     An Unlimited Mode request (ANY params carrying `lane`, whatever road built them --
     SCOPE_2026-09-26_unlimited-mode §8.2-3) is exempt from BOTH resubmits: dropping its
     profile or its Turbo would send a different task than the lane request that was asked
     for, and the Turbo fallback would also flip the process-wide _turbo_refused. It goes out
     once; PixAI's refusal comes back in plain words. It never carries a card."""
-    from moonglade.backup import _check_read_only, gql_mutate, PixAIError, _turbo_refused
+    from moonglade.backup import _check_read_only, LocalRefusal, PixAIError, _turbo_refused
     _check_read_only("submit a generation (spends credits)")
+    if CREATE_ROAD.get(kind) != "rest":
+        raise LocalRefusal("Moonglade has no create route named {!r}, so nothing was "
+                           "sent.".format(str(kind)[:40]))
     _gen_params.check_params_retired(params)             # before any network call: no spend, no round-trip
     lane = is_lane_request(params)
     if lane and params.get("kaisuukenId"):
@@ -470,7 +483,7 @@ def submit_generation(session, params, *, on_send=None, exact=False, kind="image
     # (a reference the backstop gate just converted), a lane or an upscale. No network.
     from moonglade import recipes as _recipes
     _recipes.check_params(params)
-    if not exact:
+    if not exact and kind not in VIDEO_KINDS:
         # Already known to be turbo-refused? use Low. A run job (exact) never: the run applied
         # this at build, so it was quoted and digested, and what is sent must equal what was
         # quoted (review N1) -- a flag flipped since then would send an unquoted priority.
@@ -484,8 +497,6 @@ def submit_generation(session, params, *, on_send=None, exact=False, kind="image
     # self-heal (pinned since 2026-07-24).
     listed, members_only = _models._profile_listing(session, params)
 
-    road = CREATE_ROAD.get(kind, "graphql")
-
     def _send(p):
         _mark_spend_reached()                                # 3.21.2: this thread's spend mark
         if on_send is not None:
@@ -493,20 +504,12 @@ def submit_generation(session, params, *, on_send=None, exact=False, kind="image
                 on_send(copy.deepcopy(p))
             except Exception:                                # noqa: BLE001
                 pass                                         # a recorder never blocks a spend
-        if road == "rest":
-            # THE create door: one POST, checked on its final bytes. Its unknown outcomes
-            # (CreateOutcomeUnknown) are not PixAIErrors, so nothing below can resubmit them.
-            from moonglade import backup as _core
-            answer = _core._create(session, kind, p)
-            _observe_created(kind, p, answer, on_created)
-            return str(answer["id"])
-        created = gql_mutate(session, _GEN_MUTATION, {"parameters": p})
-        tid = ((created or {}).get("createGenerationTask") or {}).get("id")
-        if not tid:
-            # Raised inside the send, so it reads "may have started" and is never resubmitted
-            # (definite_refusal is False for it).
-            raise PixAIError("no task id returned: " + json.dumps(created)[:200])
-        return str(tid)
+        # THE create door: one POST, checked on its final bytes. Its unknown outcomes
+        # (CreateOutcomeUnknown) are not PixAIErrors, so nothing below can resubmit them.
+        from moonglade import backup as _core
+        answer = _core._create(session, kind, p)
+        _observe_created(kind, _sent_body(kind, p), answer, on_created)
+        return str(answer["id"])
     try:
         task_id = _send(params)
     except PixAIError as e:
@@ -526,7 +529,10 @@ def submit_generation(session, params, *, on_send=None, exact=False, kind="image
                 refused.refused = True       # a definite refusal, for a run's job state
                 raise refused
             raise
-        if exact:
+        if exact or kind in VIDEO_KINDS:
+            # A video (DESIGN_3.24 2.5, review 13) is never resubmitted: its P carries no
+            # inferenceProfile, and a reference video's priority never reaches the wire, so a
+            # Turbo resubmit would send identical bytes.
             # A run job (review F6): never resubmitted on another profile or priority -- that
             # would be a request nobody quoted, sent after the run's budget check. PixAI's
             # answer comes back as it came; definite_refusal() reads it.
@@ -616,8 +622,30 @@ def _observe_send(on_send, payload):
 #: a charge (send_run). Flipped only by a commit that cites R8's record.
 CARD_PROOF_ON_REST = False
 
-#: The stored-parameters keys the observation step compares (2.4 rule 6).
-_OBSERVED_KEYS = ("modelId", "priority", "kaisuukenId", "channel", "lane")
+#: The stored-parameters keys the observation step compares (2.4 rule 6; DESIGN_3.24 2.4 adds
+#: recipeIds and the video blocks' engine, mode and length).
+_OBSERVED_KEYS = ("modelId", "priority", "kaisuukenId", "channel", "lane", "recipeIds")
+_OBSERVED_VIDEO_KEYS = ("model", "mode", "duration")
+
+
+def _sent_body(kind, p):
+    """What the door sent for `kind`, in the shape PixAI stores (the observation step's
+    `sent`): the parameters inside the wrapper on /task/create, and on `refvideo` the stored
+    shape of the flat body -- {referenceVideo: <the flat body's video keys>, channel,
+    kaisuukenId?, recipeIds?} -- since PixAI stores the block wrapped (DESIGN_3.24 1.2). It is
+    the door's final body (gen_params.final_body), never P. Fail-soft: P on any error."""
+    try:
+        final = _gen_params.final_body(kind, p)
+        if kind == "refvideo":
+            top = {k: final[k] for k in _gen_params.REFVIDEO_TOP_KEYS[1:] if k in final}
+            top["referenceVideo"] = {k: v for k, v in final.items()
+                                     if k not in _gen_params.REFVIDEO_TOP_KEYS}
+            return top
+        if isinstance(final, dict) and isinstance(final.get("parameters"), dict):
+            return final["parameters"]
+        return final
+    except Exception:                                        # noqa: BLE001 -- observation only
+        return p
 
 
 def _observe_created(kind, sent, answer, on_created=None):
@@ -636,6 +664,22 @@ def _observe_created(kind, sent, answer, on_created=None):
                 if k in sent and stored.get(k) != sent.get(k):
                     warnings.append("{} sent {!r}, stored {!r}".format(k, sent.get(k),
                                                                        stored.get(k)))
+            for blk in ("i2vPro", "referenceVideo"):
+                sb, tb = sent.get(blk), stored.get(blk)
+                if not isinstance(sb, dict):
+                    continue
+                if not isinstance(tb, dict):
+                    warnings.append("{} sent, not stored".format(blk))
+                    continue
+                keys = set(sb) if blk == "referenceVideo" else set(_OBSERVED_VIDEO_KEYS)
+                if blk == "referenceVideo":
+                    # R2 (DESIGN_3.24 2.4): the stored block against the flat body, key by key.
+                    keys |= set(tb)
+                for k in sorted(keys):
+                    if k in sb or k in tb:
+                        if sb.get(k) != tb.get(k):
+                            warnings.append("{}.{} sent {!r}, stored {!r}".format(
+                                blk, k, sb.get(k), tb.get(k)))
             sc, tc = sent.get("chat"), stored.get("chat")
             if isinstance(sc, dict) and isinstance(tc, dict):
                 if "modelId" in sc and tc.get("modelId") != sc.get("modelId"):
@@ -783,6 +827,10 @@ class GenerationRequest:
                       (`parameters` carries lane "infinite"). price() answers it
                       free without a card check and submit() never runs one --
                       and no `no_card` a caller passes can put the card back.
+    kind              a video request's door kind (DESIGN_3.24 2.1): "video" exactly
+                      when build_request took the i2vPro road, "refvideo" otherwise.
+                      Recorded by build_request from the road it chose, never read off
+                      the parameters; submit() refuses a video request without it.
     """
     mode: str = "image"
     parameters: dict = None
@@ -795,6 +843,7 @@ class GenerationRequest:
     lora_version_ids: list = field(default_factory=list)
     adjusted: list = field(default_factory=list)
     unlimited: bool = False
+    kind: str = ""
 
 
 @dataclass
@@ -1148,6 +1197,107 @@ _SUBMIT_ACTIONS = {"fix": "submit a hand/face fix (spends credits)"}
 _SUBMIT_ACTION_DEFAULT = "submit a generation (spends credits)"
 
 
+def _engine_takes_private(vmodel):
+    """PixAI's config marks each video engine `supportsPrivateMode` (DESIGN_3.24 3.1). False
+    only when the catalog reads an explicit False for this engine; an unreadable config or an
+    engine it does not list stays allowed (PixAI's own refusal is definite and free)."""
+    try:
+        from moonglade import video_catalog as _video_catalog
+        rows, _src = _video_catalog.models()
+    except Exception:                                        # noqa: BLE001 -- fail open
+        return True
+    for row in rows or []:
+        if isinstance(row, dict) and row.get("value") == vmodel:
+            return row.get("supportsPrivate") is not False
+    return True
+
+
+def _video_template(spec):
+    """The catalog's template for a payload's {"template": {"tool_id", "recipe_id"}}
+    (contract C3/C5), looked up server side in moonglade.video_catalog (imported here, at call
+    time, so a test can stand in for it). A malformed spec, a catalog that cannot be imported,
+    a tool id it does not hold, or a recipe id that differs from the catalog's is a
+    LocalRefusal: nothing is priced or sent."""
+    from moonglade.backup import LocalRefusal
+    gone = LocalRefusal("This template isn't available right now. Nothing was sent.")
+    if not isinstance(spec, dict):
+        raise gone
+    tool_id = str(spec.get("tool_id") or "").strip()
+    recipe_id = str(spec.get("recipe_id") or "").strip()
+    if not tool_id or not recipe_id:
+        raise gone
+    try:
+        from moonglade import video_catalog as _video_catalog
+        tpl = _video_catalog.template(tool_id)
+    except Exception:                                        # noqa: BLE001 -- not found
+        tpl = None
+    if not isinstance(tpl, dict) or not str(tpl.get("engine") or "").strip() \
+            or str(tpl.get("recipeId") or "") != recipe_id \
+            or not re.match(r"^[1-9][0-9]{0,19}$", recipe_id):
+        raise gone
+    return tpl
+
+
+def _template_clip_durations(tpl):
+    """The template's own clip lengths, from its fill (the inputVideoDurations entries)."""
+    out = []
+    for f in (tpl or {}).get("fill") or []:
+        if isinstance(f, dict) and str(f.get("path") or "").startswith(
+                "/referenceVideo/inputVideoDurations/"):
+            out.append(f.get("value"))
+    return out
+
+
+def _apply_template_fill(params, tpl, owner_images):
+    """Apply a template's `fill` into P["referenceVideo"] (contract C5), in place: each entry a
+    path /referenceVideo/<key> or /referenceVideo/<list key>/<index> naming a key of the flat
+    body, and the owner's picture at `imageIndex` of referenceImageMediaIds. Anything else
+    (another root, an unknown key, an index that would leave a gap) is a LocalRefusal."""
+    from moonglade.backup import LocalRefusal
+    bad = LocalRefusal("This template can't be applied as PixAI describes it. Nothing was sent.")
+    rv = params.get("referenceVideo")
+    if not isinstance(rv, dict):
+        raise bad
+    flat = _gen_params.WIRE_SCHEMA["refvideo"]
+    rv["referenceImageMediaIds"] = []          # the owner's picture goes at imageIndex below
+
+    def _put(key, idx, value):
+        if key not in flat or key in _gen_params.REFVIDEO_TOP_KEYS:
+            raise bad
+        if idx is None:
+            if isinstance(flat[key], list):
+                raise bad
+            rv[key] = value
+            return
+        if not isinstance(flat[key], list):
+            raise bad
+        lst = list(rv.get(key) or [])
+        if idx < len(lst):
+            lst[idx] = value
+        elif idx == len(lst):
+            lst.append(value)
+        else:
+            raise bad
+        rv[key] = lst
+
+    for f in tpl.get("fill") or []:
+        path = str((f or {}).get("path") or "") if isinstance(f, dict) else ""
+        if not path.startswith("/referenceVideo/"):
+            raise bad
+        parts = path[len("/referenceVideo/"):].split("/")
+        if len(parts) == 1 and parts[0]:
+            _put(parts[0], None, f.get("value"))
+        elif len(parts) == 2 and parts[1].isdigit():
+            _put(parts[0], int(parts[1]), f.get("value"))
+        else:
+            raise bad
+    idx = tpl.get("imageIndex")
+    if not isinstance(idx, int) or isinstance(idx, bool) or idx < 0 or len(owner_images) != 1:
+        raise bad
+    _put("referenceImageMediaIds", idx, str(owner_images[0]))
+    return params
+
+
 def build_request(payload, *, mode=None, user=None, is_member=None, resolve=None):
     """Turn a web payload into the ONE GenerationRequest that both /api/price and the
     create routes ride. The mode dispatch lives here and nowhere else.
@@ -1221,6 +1371,10 @@ def build_request(payload, *, mode=None, user=None, is_member=None, resolve=None
                                  media_id=src, boxes=boxes)
 
     if road == "video" or road in ("I2V", "FLF", "R2V"):
+        from moonglade.backup import LocalRefusal
+        # A template (DESIGN_3.24 5.4, contract C5) is looked up FIRST, server side, in the
+        # catalog -- a template the catalog does not hold is a refusal before anything else.
+        tpl = _video_template(p.get("template")) if p.get("template") is not None else None
         shot = str(p.get("mode") or "").strip().upper()
         if shot not in ("I2V", "FLF", "R2V"):
             shot = "R2V"                   # the Loom's own default for an unnamed shot
@@ -1231,26 +1385,42 @@ def build_request(payload, *, mode=None, user=None, is_member=None, resolve=None
         # which is a quote for a different job than the spend.
         vids = [str(v) for v in (p.get("video_refs") or []) if str(v).strip().isdigit()]
         auds = [str(a) for a in (p.get("audio_refs") or []) if str(a).strip().isdigit()]
+        # Which submit shape build_shot_video_params will take: i2vPro for a framed I2V/FLF,
+        # referenceVideo for everything else carrying refs (a one-frame FLF included, spend
+        # review N6). THIS is the door kind (DESIGN_3.24 2.1, review 2): "video" exactly when
+        # i2v_road, "refvideo" otherwise -- never the shot mode alone, never the parameters.
+        i2v_road = bool((shot == "I2V" and imgs) or (shot == "FLF" and len(imgs) >= 2))
+        kind = "video" if i2v_road else "refvideo"
+        if tpl is not None:
+            if i2v_road:
+                raise LocalRefusal("A template sends as a Multi-reference video, never as a "
+                                   "First frame or First & last. Nothing was sent.")
+            if vids or auds:
+                raise LocalRefusal("A template brings its own clip: remove your reference "
+                                   "videos and audio first. Nothing was sent.")
+            if len(imgs) > 1:
+                raise LocalRefusal("A template takes one picture of yours. Nothing was sent.")
         # I2V/FLF are image-anchored (source frame / start+end frame); R2V accepts
         # ANY reference kind alone (e.g. a video-only Multi-ref) -- gating all three
         # modes on `imgs` alone silently mispriced a video/audio-only R2V request as
         # "pick a source image", found 2026-07-18 while wiring the ref-slot expansion.
-        has_ref = imgs or (shot == "R2V" and (vids or auds))
+        has_ref = imgs or (shot == "R2V" and (vids or auds) and tpl is None)
         if not has_ref:
-            return GenerationRequest(mode="video", no_card=no_card,
+            return GenerationRequest(mode="video", no_card=no_card, kind=kind,
                                      note="pick a source image")
-        vmodel = (p.get("video_model") or "").strip() or _gen_params.DEFAULT_VIDEO_MODEL
+        asked_model = (p.get("video_model") or "").strip()
+        vmodel = asked_model or _gen_params.DEFAULT_VIDEO_MODEL
+        adjusted = []
+        if tpl is not None:
+            vmodel = str(tpl.get("engine") or "").strip()
+            if asked_model and asked_model != vmodel:
+                adjusted.append({"field": "video_model", "asked": asked_model, "used": vmodel,
+                                 "why": "the template sets the engine"})
         negative = (p.get("negative") or "").strip()
         camera = (p.get("camera_movement") or "")
-        adjusted = []
-        # Which submit shape build_shot_video_params will take: i2vPro for a framed I2V/FLF,
-        # referenceVideo for everything else carrying refs. Only the latter reads the input
-        # video lengths, and only the former could have carried a negative or a camera move.
-        i2v_road = (shot == "I2V" and imgs) or (shot == "FLF" and len(imgs) >= 2)
-        # A length this engine does not take is snapped by build_shot_video_params (6 -> 5 on
-        # a Tsubaki engine, 15 -> 10 on a 10 s engine); say so rather than change it silently.
-        # The drawer snaps on the client first (applyModelGating), so this is the receipt for
-        # a Remix-built or hand-rolled payload (review f-V-F5).
+        # The length rule (DESIGN_3.24 3.2): the web road SNAPS into the engine's table and
+        # says so here (the CLI refuses instead). The drawer clamps on the client first, so
+        # this is the receipt for a Remix-built or hand-rolled payload (review f-V-F5).
         asked_dur = p.get("duration") or 5
         used_dur = _gen_params._snap_video_duration(asked_dur, vmodel)
         try:
@@ -1258,11 +1428,9 @@ def build_request(payload, *, mode=None, user=None, is_member=None, resolve=None
         except (TypeError, ValueError):
             dur_moved = True
         if dur_moved:
-            takes = [d for d in _gen_params.video_model_durations(vmodel)
-                     if d != 15 or vmodel in _gen_params.VIDEO_15S_MODELS]
             adjusted.append({"field": "duration", "asked": asked_dur, "used": used_dur,
-                             "why": "this engine takes {} s".format(
-                                 "/".join(str(d) for d in takes))})
+                             "why": "this engine takes {}".format(
+                                 _gen_params.video_duration_words(vmodel))})
         durations = []
         if not i2v_road and vids:
             # V5: each reference video's real length, through the SAME lookup the quote and
@@ -1271,16 +1439,43 @@ def build_request(payload, *, mode=None, user=None, is_member=None, resolve=None
             if unknown:
                 adjusted.append({"field": "inputVideoDurations", "asked": "measured lengths",
                                  "used": [], "why": _gen_params.INPUT_VIDEO_UNKNOWN_WHY})
-        # The Tsubaki Multi-Reference aspect ratio (lane w2-small, 2026-09-28). It rides only the
-        # referenceVideo road of a Tsubaki engine (VIDEO_RATIO_MODELS) -- keyed on the ROAD, not
-        # the shot mode, since an FLF with one frame goes out as a reference video (spend review
-        # N6). Asked for anywhere else it is dropped with a receipt; the drawer never asks there.
-        # "adaptive" is PixAI's default and is never sent, so it needs no receipt.
+        # V4.2's "input+output <= 30" (3.2): the slider's top on a reference video is the cap
+        # less the reference seconds -- the owner's, or the template's own clip. Snapped down
+        # with a receipt; an unknown length with a reference video attached is refused by the
+        # builder (check_video_total), never guessed.
+        cap = _gen_params.video_max_total(vmodel)
+        if cap is not None and not i2v_road:
+            clip_s = _template_clip_durations(tpl) if tpl is not None else durations
+            top = _gen_params.video_output_top(cap, clip_s)
+            lo = _gen_params.video_durations(vmodel).get("lo", 5)
+            if (clip_s or tpl is not None) and top < lo:
+                raise PixAIError("The reference videos leave no room for a clip on this engine "
+                                 "(nothing was created or charged).")
+            if (clip_s or tpl is not None) and used_dur > top:
+                adjusted.append({"field": "duration", "asked": asked_dur, "used": top,
+                                 "why": "the reference videos take {:g} of this engine's {} s".format(
+                                     _gen_params.raw_input_seconds(clip_s), cap)})
+                used_dur = top
+        # The Multi-Reference aspect ratio. It rides only the referenceVideo road of an engine
+        # that takes one (VIDEO_MODEL_RATIOS: Tsubaki's nine, V4.2's seven) -- keyed on the ROAD,
+        # not the shot mode, since an FLF with one frame goes out as a reference video (spend
+        # review N6). Asked for anywhere else it is dropped with a receipt; the drawer never
+        # asks there. "adaptive" is PixAI's default and is never sent, so it needs no receipt.
         ratio = str(p.get("ratio") or "").strip()
-        if ratio and ratio != "adaptive" and (i2v_road or vmodel not in _gen_params.VIDEO_RATIO_MODELS):
-            adjusted.append({"field": "ratio", "asked": ratio, "used": None,
-                             "why": "only Tsubaki Video's Multi-Reference takes an aspect ratio"})
-            ratio = ""
+        takes = _gen_params.VIDEO_MODEL_RATIOS.get(vmodel) or ()
+        if ratio and ratio != "adaptive":
+            if i2v_road or not takes:
+                adjusted.append({"field": "ratio", "asked": ratio, "used": None,
+                                 "why": "only a Multi-reference video on V4.2 or Tsubaki Video "
+                                        "takes an aspect ratio"})
+                ratio = ""
+            elif ratio in _gen_params.VIDEO_RATIOS and ratio not in takes:
+                adjusted.append({"field": "ratio", "asked": ratio, "used": None,
+                                 "why": "this engine's Multi-reference doesn't take that "
+                                        "aspect ratio"})
+                ratio = ""
+            # A ratio PixAI takes on no engine reaches the builder, which refuses it: the
+            # badge's note, never a spend.
         if i2v_road:
             # V6: the builder drops both on an engine whose panel has neither; say so.
             if negative and vmodel in _gen_params.VIDEO_NO_NEGATIVE_MODELS:
@@ -1289,12 +1484,15 @@ def build_request(payload, *, mode=None, user=None, is_member=None, resolve=None
             if camera and camera != "unset" and vmodel in _gen_params.VIDEO_NO_CAMERA_MODELS:
                 adjusted.append({"field": "cameraMovement", "asked": camera, "used": None,
                                  "why": "camera not used by this engine"})
+        if p.get("is_private") and not _engine_takes_private(vmodel):
+            from moonglade.backup import LocalRefusal
+            raise LocalRefusal("PixAI doesn't offer private mode on this engine. Nothing was sent.")
         params = _gen_params.build_shot_video_params(
             shot, (p.get("prompt") or "").strip(), image_ids=imgs,
             video_ids=vids, audio_ids=auds,
-            duration=p.get("duration") or 5,
+            duration=used_dur,
             generate_audio=bool(p.get("generate_audio") or p.get("audio")),
-            model=(p.get("video_model") or ""),
+            model=vmodel,
             camera_movement=camera,
             quality=(p.get("quality") or "professional"),
             audio_language=(p.get("audio_language") or "english"),
@@ -1302,12 +1500,23 @@ def build_request(payload, *, mode=None, user=None, is_member=None, resolve=None
             is_private=bool(p.get("is_private")),
             use_prompt_helper=bool(p.get("prompt_helper")),
             input_video_durations=durations,
-            ratio=ratio)
-        # The road-aware wire step (3.22 S3-video-wire): video stays on GraphQL, so this
-        # returns the very same object, byte for byte (DESIGN_3.22 2.11, T-F7).
-        params = _gen_params.to_wire("video", params)
+            ratio=ratio,
+            recipe_ids=[str(tpl["recipeId"])] if tpl is not None else None)
+        if tpl is not None:
+            # C5: the template's own slots, applied server side from the catalog (never from
+            # the payload): PixAI's prompt, its clip and the clip's length; the owner's picture
+            # at the recipe's image slot. P is then the ordinary flat body plus recipeIds, the
+            # same P quoted, card-checked and sent.
+            _apply_template_fill(params, tpl, imgs)
+            rv = params["referenceVideo"]
+            _gen_params.check_video_total(vmodel, rv["duration"], rv["inputVideoDurations"],
+                                          rv["referenceVideoMediaIds"])
+        # The wire step (2.4 rule 2), the last step: the door kind's known drops (on a
+        # reference video priority and modelId go too, DESIGN_3.24 2.3), so the badge, the
+        # card check and the send read one shape.
+        params = _gen_params.to_wire(kind, params)
         return GenerationRequest(mode="video", parameters=params, no_card=no_card,
-                                 adjusted=adjusted)
+                                 adjusted=adjusted, kind=kind)
 
     if road == "enhance":
         src = str(p.get("source") or "").strip()
@@ -1690,7 +1899,7 @@ def submit(session, req, *, no_card=None, before_send=None, on_send=None, exact=
         return {"task_id": submit_enhance(session, req.parameters,
                                           **({"on_send": on_send} if on_send is not None
                                              else {}))}
-    kind = _REQUEST_KINDS.get(req.mode, req.mode)
+    kind = _request_kind(req)
     # V8 (DESIGN_3.22 2.5): the identity is chosen ONCE, here, after READ_ONLY; the card check,
     # before_send's card test and the send all see this one client. A Mirror toggle moved after
     # this line changes nothing in this send.
@@ -1718,8 +1927,24 @@ def submit(session, req, *, no_card=None, before_send=None, on_send=None, exact=
 
 
 #: GenerationRequest.mode -> the door/road kind (CREATE_ROAD's key). The kind always comes
-#: from the request's own mode, never from its parameters (V10).
-_REQUEST_KINDS = {"image": "image", "edit": "edit", "video": "video", "enhance": "enhance"}
+#: from the request's own mode, never from its parameters (V10). A video request's kind is the
+#: one build_request recorded on it (`req.kind`, DESIGN_3.24 2.1): "video" or "refvideo".
+_REQUEST_KINDS = {"image": "image", "edit": "edit", "enhance": "enhance"}
+
+
+def _request_kind(req):
+    """The door kind a request is sent as. A video request carries the kind build_request
+    recorded from the road it chose; one without it is refused (nothing is sent), never
+    guessed from its parameters."""
+    from moonglade.backup import LocalRefusal
+    mode = getattr(req, "mode", "")
+    if mode == "video":
+        kind = getattr(req, "kind", "")
+        if kind not in VIDEO_KINDS:
+            raise LocalRefusal("This video request doesn't say which route it rides, so "
+                               "nothing was sent.")
+        return kind
+    return _REQUEST_KINDS.get(mode, mode)
 
 
 def _send_kwargs(on_send, exact, kind="image", on_created=None):
@@ -1766,7 +1991,8 @@ def _paid_quota(answer):
 def _card_unproven(req):
     """True while a card on this request's road is not yet proven free (2.4 rule 7): the
     request rides the create door and R8 has not passed."""
-    kind = _REQUEST_KINDS.get(getattr(req, "mode", ""), getattr(req, "mode", ""))
+    mode = getattr(req, "mode", "")
+    kind = getattr(req, "kind", "") if mode == "video" else _REQUEST_KINDS.get(mode, mode)
     return CREATE_ROAD.get(kind) == "rest" and not CARD_PROOF_ON_REST
 
 
@@ -2051,23 +2277,21 @@ _UNKNOWN_OUTCOME_STATUSES = frozenset({408, 499})
 OUTCOME_FAMILIES = {"create": DEFINITE_CODES, "fixer": DEFINITE_CODES,
                     "training": TRAINING_CODES}
 
-# ONE ROAD PER KIND (DESIGN_3.22 2.11): which road each create kind is sent on, in this build.
-#   "graphql"    createGenerationTask (image, edit, video, reference video) or
-#                createChatEditingSceneTask (scene) through gql_mutate
-#   "rest"       THE create door, PixAIClient.create (core._create)
-#   "rest_post"  the Fix's own POST /v2/task/fixer through rest_post, until the door takes it
-# Each kind moves in its own commit, its web and CLI senders together (V6); a test pins one
-# reachable sender per kind. There is no fallback between roads and no setting: rolling back
-# means installing the previous release. Video and reference video stay on GraphQL (owner,
-# 2026-11-19); enhance cannot use /task/create, so it moves regardless.
+# ONE ROAD PER KIND (DESIGN_3.22 2.11, DESIGN_3.24 7): which road each create kind is sent on,
+# in this build. Since 3.24 every kind is "rest", THE create door (PixAIClient.create, reached
+# as core._create): image, edit and video on /v2/task/create, reference video on
+# /v2/reference-video/create, scene, enhance and the Fix on their own routes. There is no
+# GraphQL create left and no fallback between roads and no setting: rolling back means
+# installing the previous release. A test pins every value "rest" and no createGenerationTask
+# mutation document in any module.
 CREATE_ROAD = {
     "image": "rest",
     "edit": "rest",
     "scene": "rest",
     "enhance": "rest",
     "fix": "rest",
-    "video": "graphql",
-    "refvideo": "graphql",
+    "video": "rest",
+    "refvideo": "rest",
 }
 
 
@@ -2246,32 +2470,19 @@ def _cli_send_once(send, reached=lambda: True):
         raise SendOutcomeUnclear(CLI_UNCLEAR + "\n  PixAI's answer: " + detail) from e
 
 
-def _cli_create_once(create_session, params):
-    """The video, reference-video and edit runners' ONE createGenerationTask, through
-    gql_mutate (single attempt, never a redirect). Returns the task id. An answer with no id
-    is as unclear as a lost one, so it is raised inside the send and reads unclear too."""
-    from moonglade.backup import gql_mutate, PixAIError
-    def _send():
-        created = gql_mutate(create_session, _GEN_MUTATION, {"parameters": params})
-        task_id = (created.get("createGenerationTask") or {}).get("id")
-        if not task_id:
-            raise PixAIError("no task id returned: " + json.dumps(created)[:300])
-        return task_id
-    return _cli_send_once(_send)
-
-
 def _cli_door_once(create_client, kind, params):
     """A CLI runner's ONE create through THE create door (3.22): core._create(kind, params)
     on the client for_create chose, the observation step on its answer, and the task id back.
     An unknown outcome after the send was reached raises SendOutcomeUnclear; a refusal comes
-    back as it came. Never re-sends."""
+    back as it came. Never re-sends. Every CLI create rides it since 3.24 (edit, video,
+    reference video)."""
     from moonglade import backup as _core
     mark = spend_watch()
 
     def _send():
         _mark_spend_reached()
         answer = _core._create(create_client, kind, params)
-        _observe_created(kind, params, answer)
+        _observe_created(kind, _sent_body(kind, params), answer)
         return str(answer["id"])
     return _cli_send_once(_send, reached=lambda: mark.v)
 
@@ -2403,14 +2614,19 @@ def repeat_settle_failure(key, exc, reached):
 
 # --- the Inspector's request record (DESIGN_3.22 3.4) ---------------------------
 def request_record(kind, params):
-    """What the Inspector shows a request was sent as. On a kind CREATE_ROAD sends through the
-    create door, PixAI's REST operation (`task.createTask`, its route) with the wire step's
-    drops named; on a GraphQL kind, createGenerationTask as before. `variables.parameters`
-    stays the parameters either way (the Inspector's reader keys on it). Pure."""
+    """What the Inspector shows a request was sent as: PixAI's REST operation and route for
+    the kind (DESIGN_3.24 2.1: `task.createTask` on /task/create, `referenceVideo.create` on
+    /reference-video/create), with the wire step's drops named. `variables.parameters` stays
+    the parameters (the Inspector's reader keys on it). Pure."""
     rec = {"operation": "createGenerationTask", "variables": {"parameters": params}}
-    if CREATE_ROAD.get(kind) == "rest" and kind in ("image", "edit"):
+    if CREATE_ROAD.get(kind) == "rest" and kind in _REQUEST_OPERATIONS:
         from moonglade.pixai_client import CREATE_PATHS
-        rec["operation"] = "task.createTask"
+        rec["operation"] = _REQUEST_OPERATIONS[kind]
         rec["route"] = "POST /v2" + CREATE_PATHS[kind]
         rec["dropped"] = _gen_params.wire_drops(kind, params)
     return rec
+
+
+#: The Inspector's operation name per door kind that carries a generation's parameters.
+_REQUEST_OPERATIONS = {"image": "task.createTask", "edit": "task.createTask",
+                       "video": "task.createTask", "refvideo": "referenceVideo.create"}

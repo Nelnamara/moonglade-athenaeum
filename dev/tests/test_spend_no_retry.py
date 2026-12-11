@@ -216,6 +216,13 @@ def _assert_single_attempt(calls, document=None):
 # The helper itself
 # ---------------------------------------------------------------------------
 
+#: A mutation document of the shape the old createGenerationTask send used. No module holds a
+#: create mutation since 3.24 (every create rides the door); the backstop and the redirect rule
+#: still hold for every mutation document, so they are pinned on this literal.
+_A_MUTATION = ("mutation createGenerationTask($parameters: JSONObject!) {"
+               " createGenerationTask(parameters: $parameters) { id } }")
+
+
 class TestGqlMutate:
     def test_hardcodes_no_retries(self, mock_session, gql_calls):
         core.gql_mutate(mock_session, "mutation { doThing { id } }", {"a": 1})
@@ -247,7 +254,7 @@ class TestGqlAdhocDefault:
         monkeypatch.setattr(core.time, "sleep", lambda s: None)
         mock_session.post.side_effect = requests.ConnectionError("connection dropped")
         with pytest.raises(requests.RequestException):
-            core.gql_adhoc(mock_session, gen_road_mod._GEN_MUTATION, {"parameters": {}})
+            core.gql_adhoc(mock_session, _A_MUTATION, {"parameters": {}})
         assert mock_session.post.call_count == 1, \
             "a createGenerationTask was POSTed more than once -- that is a second charge"
 
@@ -311,13 +318,18 @@ class TestSpendingPathsAreSingleAttempt:
         assert [c.kind for c in door_calls] == ["image"]
         assert not [c for c in gql_calls if c.verb == "mutate"]
 
-    def test_run_generate_video(self, tmp_path, cli_stubs, gql_calls):
+    def test_run_generate_video(self, tmp_path, cli_stubs, gql_calls, door_calls):
+        """The i2v runner rides the create door since 3.24 (kind `video`): one create, no
+        GraphQL mutation."""
         _drive(gen_cli_mod.run_generate_video, _cli_args(tmp_path, image="mid1"))
-        _assert_single_attempt(gql_calls, gen_road_mod._GEN_MUTATION)
+        assert [c.kind for c in door_calls] == ["video"]
+        assert not [c for c in gql_calls if c.verb == "mutate"]
 
-    def test_run_reference_video(self, tmp_path, cli_stubs, gql_calls):
+    def test_run_reference_video(self, tmp_path, cli_stubs, gql_calls, door_calls):
+        """The reference-video runner rides the create door since 3.24 (kind `refvideo`)."""
         _drive(gen_cli_mod.run_reference_video, _cli_args(tmp_path, ref_image=["mid1"]))
-        _assert_single_attempt(gql_calls, gen_road_mod._GEN_MUTATION)
+        assert [c.kind for c in door_calls] == ["refvideo"]
+        assert not [c for c in gql_calls if c.verb == "mutate"]
 
     def test_run_edit_image(self, tmp_path, cli_stubs, gql_calls, door_calls):
         """The edit runner rides the create door since 3.22 S3-edit: one create, no GraphQL
@@ -587,7 +599,7 @@ class TestWritesNeverFollowRedirects:
     def test_a_3xx_on_a_mutation_is_an_error_after_one_post(self, status):
         s = _Kw(status=status, body={"data": {"createGenerationTask": {"id": "T1"}}})
         with pytest.raises(core.PixAIError, match="nothing was re-sent"):
-            core.gql_mutate(s, gen_road_mod._GEN_MUTATION, {"parameters": {}})
+            core.gql_mutate(s, _A_MUTATION, {"parameters": {}})
         assert len(s.calls) == 1
 
     def test_the_renewal_refuses_to_follow(self):

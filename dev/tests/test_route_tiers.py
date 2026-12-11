@@ -350,6 +350,8 @@ TIER_SNAPSHOT = [
     "/api/users/password [POST] LOGIN",
     "/api/users/remove [POST] LOGIN",
     "/api/video-task-params/<task_id> [GET] LOGIN",
+    "/api/video/catalog [GET] LOGIN",
+    "/api/video/template-art/<tool_id> [GET] LOGIN",
     "/api/view-presets [GET] LOGIN",
     "/api/view-presets [POST] LOGIN",
     "/api/watch/status [GET] LOGIN",

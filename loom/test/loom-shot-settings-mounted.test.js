@@ -162,20 +162,21 @@ describe("3. the engine, channel and helper commits write the shot", () => {
     const m = await mount({ project: b.project, selShot: "c1", setCard: b.setCard });
     const node = await m.openPanel("Video");
     assert.equal(node.mode, "r2v");
-    await click(engineChip(node, "V3.2"));
+    // (3.24: V3.2 left the picker; V3.0 Lite is the engine without Multi-Reference it offers.)
+    await click(engineChip(node, "V3.0 Lite"));
     assert.equal(b.calls.length, 1, "one update for the pick");
     const next = b.calls[0].fn(b.card("c1"));
-    assert.equal(next.videoModel, "v3.2");
-    assert.equal(next.duration, 10, "V3.2's 10 s cap");
-    assert.equal(next.mode, "FLF", "V3.2 has no Multi-Reference: the card moves to the mode the drawer landed on");
+    assert.equal(next.videoModel, "v3.0.2");
+    assert.equal(next.duration, 10, "V3.0 Lite's 10 s stop");
+    assert.equal(next.mode, "FLF", "V3.0 Lite has no Multi-Reference: the card moves to the mode the drawer landed on");
     const echoFrom = m.prefillCalls.length;
     assert.equal(await b.fold(m), 1);
     const echoes = m.prefillCalls.slice(echoFrom);
     assert.equal(echoes.length, 1, "exactly one echo prefill");
     assert.equal(echoes[0].same_shot, true, "the echo is for the shot the drawer already shows");
-    assert.equal(echoes[0].video_model, "v3.2");
+    assert.equal(echoes[0].video_model, "v3.0.2");
     assert.equal(echoes[0].mode, "flf");
-    assert.match(m.container.textContent, /V3\.2 has no Multi-Reference, so the shot mode switched/,
+    assert.match(m.container.textContent, /V3\.0 Lite has no Multi-Reference, so the shot mode switched/,
       "the echo kept the engine's note");
     assert.equal(b.calls.length, 0, "the echo wrote nothing back (no loop)");
   });
@@ -334,8 +335,10 @@ const FLF_SHORT = /^First & Last needs a start and an end frame; its cast and re
 const I2V_SHORT = /^First Frame needs a start frame; its cast and reference pictures are never sent in place of it\. Nothing was sent\.$/;
 
 describe("6. an engine pick that moves a Multi-Reference shot's type: no cast picture goes out as a frame", () => {
-  test("R2V of two cast pictures, V3.2 / V2.7 picked: the card it writes is refused on the card road, and its images are the drawer's", async () => {
-    for (const [label, mode, re] of [["V3.2", "FLF", FLF_SHORT], ["V2.7 (High Dynamics)", "I2V", I2V_SHORT]]) {
+  // (3.24: V3.2 and V2.7 left the picker; V3.0 Lite is the one engine without Multi-Reference
+  // it still offers. The First Frame road is held by the card-road tests of stored V2.7 shots.)
+  test("R2V of two cast pictures, V3.0 Lite picked: the card it writes is refused on the card road, and its images are the drawer's", async () => {
+    for (const [label, mode, re] of [["V3.0 Lite", "FLF", FLF_SHORT]]) {
       const c1 = core.newCardShape("c1", { title: "Shot one", mode: "R2V", duration: 5, cast: ["a1", "a2"], prompt: "two figures" });
       const b = boardOf(projectOf([actOf("act1", [c1])], [ASSET_MID, ASSET_MID2]));
       const m = await mount({ project: b.project, selShot: "c1", setCard: b.setCard });

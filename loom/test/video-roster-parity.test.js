@@ -4,8 +4,8 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import {
-  MODELS, DEFAULT_MODEL, MODEL_VMODES, MODEL_MAXDUR, MODEL_CARD, MODEL_DURATIONS, MODEL_FIELDS, MODEL_REFCAPS,
-  DURATIONS, modelMeta, snapDuration, durationAllowed, modelTakes, refCap,
+  MODELS, DEFAULT_MODEL, MODEL_VMODES, MODEL_CARD, MODEL_FIELDS, MODEL_REFCAPS, PICKER_ENGINES,
+  RATIO_MODELS, ratiosFor, durationRange, durationFits, modelMeta, modelTakes, refCap,
   applyModelGating, applyPrefill, buildPayload,
 } from "../../gallery/src/gen/videoDrawerCore.js";
 import { NUMERIC_TO_NAME, resolveEngine, videoRemixFromRow } from "../../gallery/src/gen/videoRemixCore.js";
@@ -39,6 +39,7 @@ function pyTuple(name) {
   return [...m[1].matchAll(/"([^"]+)"/g)].map((x) => x[1]);
 }
 const TBKV = pyTuple("TSUBAKI_VIDEO_MODELS");
+const V42 = pyTuple("V42_VIDEO_MODELS");
 const REF = (id) => ({ media_id: id, thumb: "/thumbs/" + id + ".jpg" });
 
 function state(init) {
@@ -56,14 +57,20 @@ describe("roster parity: the server's VIDEO_MODELS and the drawer's tables are o
     assert.deepEqual(TBKV, ["tbkv1.0", "tbkv1.0.1"]);
     assert.equal(vm["tbkv1.0.1"].model_id, "2054378086834851904");
     assert.equal(vm["tbkv1.0"].model_id, "2042030623542642408");
-    assert.equal(Object.keys(vm).length, 9);
+    assert.equal(vm["v4.2"].model_id, "2079432504955111333");
+    assert.equal(vm["v4.2.1"].model_id, "2087325148297515304");
+    assert.equal(Object.keys(vm).length, 11);
   });
   test("MODELS offers exactly the server's engines, labelled with the same titles for tbkv", () => {
     assert.deepEqual(new Set(MODELS.map((m) => m.value)), new Set(Object.keys(vm)));
     for (const t of TBKV) assert.equal(MODELS.find((m) => m.value === t).label, vm[t].label);
   });
-  test("the grid follows the site's picker order: the Tsubaki pair right after the V4.0 pair", () => {
-    assert.deepEqual(MODELS.slice(0, 4).map((m) => m.value), ["v4.0", "v4.0.1", "tbkv1.0.1", "tbkv1.0"]);
+  test("the grid follows the site's picker order: V4.2 pair, V4.0 pair, then the Tsubaki pair", () => {
+    assert.deepEqual(MODELS.slice(0, 6).map((m) => m.value), ["v4.2", "v4.2.1", "v4.0", "v4.0.1", "tbkv1.0.1", "tbkv1.0"]);
+  });
+  test("the picker's fallback engines are VIDEO_PICKER_ENGINES, in its order (3.24, C1)", () => {
+    assert.deepEqual(PICKER_ENGINES, pyTuple("VIDEO_PICKER_ENGINES"));
+    for (const v of V42) assert.equal(MODELS.find((m) => m.value === v).label, vm[v].label);
   });
   test("NUMERIC_TO_NAME is exactly the engines that publish an id", () => {
     const want = {};
@@ -74,22 +81,25 @@ describe("roster parity: the server's VIDEO_MODELS and the drawer's tables are o
     assert.deepEqual(new Set(Object.keys(MODEL_VMODES)), new Set(Object.keys(vm)));
     for (const t of TBKV) assert.deepEqual(MODEL_VMODES[t], ["i2v", "flf", "r2v"]);
   });
-  test("the 15 s engines agree with VIDEO_15S_MODELS", () => {
-    const js = Object.keys(MODEL_MAXDUR).filter((k) => MODEL_MAXDUR[k] === 15);
-    assert.deepEqual(new Set(js), new Set(pyTuple("VIDEO_15S_MODELS")));
+  test("every engine's length range agrees with gen_params' _VIDEO_RANGES / _VIDEO_STOPS (3.24)", () => {
+    const ranges = {};
+    for (const m of py.slice(py.indexOf("_VIDEO_RANGES = {"), py.indexOf("}", py.indexOf("_VIDEO_RANGES = {"))).matchAll(/"([\w.]+)":\s*\((\d+),\s*(\d+)\)/g)) ranges[m[1]] = [+m[2], +m[3]];
+    const stops = {};
+    for (const m of py.slice(py.indexOf("_VIDEO_STOPS = {"), py.indexOf("}", py.indexOf("_VIDEO_STOPS = {"))).matchAll(/"([\w.]+)":\s*\(([\d,\s]+)\)/g)) stops[m[1]] = m[2].split(",").map((x) => +x.trim());
+    assert.ok(Object.keys(ranges).length >= 6 && Object.keys(stops).length >= 1, "the parse found the tables");
+    for (const v of Object.keys(vm)) {
+      const want = ranges[v] ? { lo: ranges[v][0], hi: ranges[v][1], step: 1 } : { stops: stops[v] };
+      assert.deepEqual(durationRange(v), want, v);
+    }
   });
   test("per-engine durations, fields and reference caps mirror the server's tables", () => {
-    assert.match(py, /^VIDEO_MODEL_DURATIONS = \{m: \(5, 10, 15\) for m in TSUBAKI_VIDEO_MODELS\}/m);
-    assert.deepEqual(Object.keys(MODEL_DURATIONS).sort(), [...TBKV].sort());
-    for (const t of TBKV) assert.deepEqual(MODEL_DURATIONS[t], [5, 10, 15]);
-    assert.match(py, /^VIDEO_NO_NEGATIVE_MODELS = TSUBAKI_VIDEO_MODELS$/m);
-    assert.match(py, /^VIDEO_NO_CAMERA_MODELS = TSUBAKI_VIDEO_MODELS$/m);
-    assert.deepEqual(Object.keys(MODEL_FIELDS).sort(), [...TBKV].sort());
+    assert.match(py, /^VIDEO_NO_NEGATIVE_MODELS = TSUBAKI_VIDEO_MODELS \+ V42_VIDEO_MODELS$/m);
+    assert.match(py, /^VIDEO_NO_CAMERA_MODELS = TSUBAKI_VIDEO_MODELS \+ V42_VIDEO_MODELS$/m);
+    assert.deepEqual(Object.keys(MODEL_FIELDS).sort(), [...TBKV, ...V42].sort());
     assert.match(py, /^VIDEO_REF_CAPS = \{m: \{"images": 6, "videos": 0, "audios": 3\} for m in TSUBAKI_VIDEO_MODELS\}/m);
     for (const t of TBKV) assert.deepEqual(MODEL_REFCAPS[t], { images: 6, videos: 0, audios: 3 });
-    // the existing engines keep the shared four (the 6 s stop is not changed by this branch)
-    assert.deepEqual(DURATIONS, [5, 6, 10, 15]);
-    assert.match(py, /^VIDEO_DURATIONS = \(5, 6, 10, 15\)/m);
+    assert.match(py, /^VIDEO_REF_CAPS\.update\(\{m: \{"images": 6, "videos": 2, "audios": 2\} for m in V42_VIDEO_MODELS\}\)/m);
+    for (const t of V42) assert.deepEqual(MODEL_REFCAPS[t], { images: 6, videos: 2, audios: 2 });
   });
   test("the default engine is still v4.0.1 on both sides", () => {
     assert.match(py, /^DEFAULT_VIDEO_MODEL = "v4\.0\.1"$/m);
@@ -110,22 +120,37 @@ describe("tbkv in the drawer: what it shows and what it sends", () => {
     assert.equal(modelMeta("v4.0.1"), "15s max · V4.0 cards apply");     // unchanged
     assert.equal(modelMeta("v2.7"), "10s max · never card-covered");      // unchanged
   });
-  test("6 s is not a tbkv stop; 15 s is; the existing engines keep 6", () => {
-    assert.equal(durationAllowed("tbkv1.0.1", 6), false);
-    assert.equal(durationAllowed("tbkv1.0.1", 15), true);
-    assert.equal(durationAllowed("v4.0.1", 6), true);
-    assert.equal(durationAllowed("v3.2", 15), false);
-    assert.equal(snapDuration(6, "tbkv1.0"), 5);
-    assert.equal(snapDuration(6), 6);
+  test("6 s goes everywhere the range has it (3.24): tbkv and the V4 engines take any second 5-15", () => {
+    for (const d of [5, 6, 8, 12, 15]) assert.equal(durationFits("tbkv1.0.1", d), true, String(d));
+    assert.equal(durationFits("tbkv1.0.1", 16), false);
+    assert.equal(durationFits("v4.0.1", 6), true);
+    assert.equal(durationFits("v4.2", 30), true);
+    assert.equal(durationFits("v3.0.2", 6), false, "V3.0 Lite keeps 5 or 10");
+    assert.equal(durationFits("v3.2", 15), false);
   });
-  test("picking tbkv at 6 s snaps the priced duration to 5; v4.0.1 at 6 s is untouched", () => {
+  test("picking tbkv at 6 s keeps 6; V3.0 Lite at 6 s lands on 5; V4.2's 25 s clamps to V4.0's 15", () => {
     const s = state({ duration: 6 });
+    s.model = "tbkv1.0.1";
     applyModelGating(s, true);
     assert.equal(s.duration, 6);
-    s.model = "tbkv1.0.1";
+    s.model = "v3.0.2";
     applyModelGating(s, true);
     assert.equal(s.duration, 5);
     assert.equal(buildPayload(s, "").duration, 5);
+    const v = state({ model: "v4.2", duration: 25 });
+    applyModelGating(v, true);
+    assert.equal(v.duration, 25);
+    v.model = "v4.0";
+    applyModelGating(v, true);
+    assert.equal(v.duration, 15);
+  });
+  test("V4.2's ratios are the panel's seven, the same set gen_params lists", () => {
+    const block = py.slice(py.indexOf("VIDEO_MODEL_RATIOS.update("), py.indexOf("for m in V42_VIDEO_MODELS", py.indexOf("VIDEO_MODEL_RATIOS.update(")));
+    const want = [...block.matchAll(/"([^"]+)"/g)].map((x) => x[1]);
+    for (const v of V42) {
+      assert.equal(RATIO_MODELS[v], true);
+      assert.deepEqual(new Set(ratiosFor(v)), new Set(want));
+    }
   });
   test("a remixed tbkv clip keeps its 15 s (it used to be cut to 10)", () => {
     const s = state();
@@ -227,8 +252,9 @@ describe("Remix of a Tsubaki clip", () => {
 
 describe("VideoDrawer source guards (no React harness in this suite)", () => {
   const vdraw = src("gallery/src/components/VideoDrawer.jsx");
-  test("a duration stop is live only when the engine takes it", () => {
-    assert.match(vdraw, /const ok = durationAllowed\(s\.model, d\);/);
+  test("the length slider's bounds are the engine's range (3.24, board 1A)", () => {
+    assert.match(vdraw, /const lenRange = durationRange\(s\.model, inputSeconds\(s\)\);/);
+    assert.match(vdraw, /type="range"[\s\S]{0,200}min=\{lenRange\.stops \? lenRange\.stops\[0\] : lenRange\.lo\}/);
   });
   test("the negative box and the CAMERA select read disabled from the per-model table", () => {
     assert.match(vdraw, /const negOn = modelTakes\(s\.model, "negative"\);/);

@@ -292,7 +292,8 @@ describe("the notice path writes no slot, and only a user gesture can commit a m
   const gtCss = readFileSync(path.join(__dirname, "../../gallery/src/styles/gen-drawer.css"), "utf8");
 
   test("only userSetMode emits mg-mode-commit, and it passes userDriven=true", () => {
-    assert.match(drawerSrc, /const userSetMode = \(m\) => \{ setMode\(m, true\); emit\("mg-mode-commit", \{ vmode: m \}\); \};/,
+    // (3.24: a video template holds Multi-Reference, so a click while one is on does nothing.)
+    assert.match(drawerSrc, /const userSetMode = \(m\) => \{ (?:if \(st\.current\.template\) return; )?setMode\(m, true\); emit\("mg-mode-commit", \{ vmode: m \}\); \};/,
       "a real click on a mode button no longer commits the mode / emits its event");
     // The Model <select>'s change listener is the one path that passes userDriven to gating.
     assert.match(drawerSrc, /applyModelGating\(true\)/,

@@ -149,9 +149,11 @@ def _vid_payload(a):
 
 
 def test_i2v_plain_case_is_byte_identical():
+    """Both roads run the same wire step before the card check (the CLI runner calls
+    to_wire("video") right after _gen_video_parameters), so they agree byte for byte."""
     a = _vid_args()
     web = gen_road_mod.build_request(_vid_payload(a), mode="video", resolve=None).parameters
-    assert web == gen_params_mod._gen_video_parameters(a)
+    assert web == gen_params_mod.to_wire("video", gen_params_mod._gen_video_parameters(a))
 
 
 def test_i2v_diverges_on_kaisuuken_id():
@@ -175,32 +177,22 @@ def test_i2v_diverges_on_prompt_over_maxlen():
 # =============================================================================
 # reference-video road -- run_reference_video builds via build_reference_video_parameters
 # =============================================================================
-def test_refvideo_modelid_now_agrees_on_a_nondefault_model():
-    """Rewritten ON PURPOSE (SCOPE_2026-09-26 V2, "never another model's id"). This used to
-    pin a DIVERGENCE: run_reference_video passed no model_id, so the builder's v4.0.1 default
-    went out on every engine while the web R2V road sent the chosen model's id. The builder
-    now defaults to the model's OWN id (video_model_id), so the CLI and the web road agree --
-    and the reference-video bullet of DECISIONS' "CLI create runners stay off the payload
-    road" no longer holds. A tbkv engine sends its own id too, and an engine with no id
-    omits the key rather than borrowing v4.0.1's."""
-    for model in ("v4.0", "v3.2", "tbkv1.0.1"):
+def test_refvideo_carries_no_modelid_on_either_road():
+    """Rewritten ON PURPOSE (DESIGN_3.24 2.3, review 1). The flat reference-video route takes
+    no modelId and no priority, so neither the CLI's build nor the web road's P carries them;
+    after the wire step the two agree byte for byte."""
+    for model in ("v4.0", "v3.2", "tbkv1.0.1", "v4.0.1", "v4.2"):
         # exactly what run_reference_video._build() does with these args:
-        cli = gen_params_mod.build_reference_video_parameters(
+        cli = gen_params_mod.to_wire("refvideo", gen_params_mod.build_reference_video_parameters(
             "a pan @image1", image_media_ids=["55"], video_media_ids=[], audio_media_ids=[],
-            model=model, duration=gen_params_mod._snap_video_duration(5, model), mode="professional",
-            generate_audio=False, audio_language="english", is_private=True, kaisuuken_id="")
+            model=model, duration=5, mode="professional",
+            generate_audio=False, audio_language="english", is_private=True, kaisuuken_id=""))
         web = gen_road_mod.build_request(
             {"mode": "R2V", "images": ["55"], "prompt": "a pan @image1", "duration": 5,
              "video_model": model, "quality": "professional", "is_private": True},
             mode="video", resolve=None).parameters
-        assert cli["modelId"] == web["modelId"] == gen_params_mod.video_model_id(model), model
-        assert cli["modelId"] != gen_params_mod.REFVIDEO_MODEL_ID, model
-    # v4.0.1 -- the default engine -- is byte-identical to before: its own id IS that id.
-    assert gen_params_mod.build_reference_video_parameters(
-        "x", image_media_ids=["55"], model="v4.0.1")["modelId"] == gen_params_mod.REFVIDEO_MODEL_ID
-    # An engine with no published id omits the key (the i2v builder's rule), never "".
-    assert "modelId" not in gen_params_mod.build_reference_video_parameters(
-        "x", image_media_ids=["55"], model="v9.9-unknown")
+        assert cli == web, model
+        assert "modelId" not in web and "priority" not in web, model
 
 
 # =============================================================================
