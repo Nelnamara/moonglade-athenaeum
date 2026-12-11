@@ -44,6 +44,17 @@ why this section exists.
 
 In the recommended order.
 
+- **3.24: V4.2 video and video templates** (the 2026-12-11 site check). PixAI added V4.2 and V4.2
+  Lite (up to 30 seconds, 480P to 1080P, picture, video and audio references together), a Basic /
+  Professional quality setting that changes the price, any whole number of seconds for every video
+  model, and video templates applied as recipes. Moonglade gets all of it on the PC, the Loom, the
+  phone and the command line: the model list read from PixAI instead of kept by hand (so V3.0, V3.0
+  Flash and V2.7 leave the pickers as they left PixAI's), the free-card lines matching PixAI's new
+  card rules, and the templates. Order: read PixAI's shapes (free), a look board for the new controls
+  and where templates sit, a design note and an independent review (a spend path), the build, test
+  videos only on the owner's per-run OK, his walk. Detail in the private repo's
+  `scopes/SCOPE_2026-12-11_v42-video.md`.
+
 - **3.22: Moonglade on PixAI's new site** (the 2026-11-18 site check). PixAI rebuilt its site in
   November. In one release: (1) generating, editing and the AI Tools move to the way PixAI's own site
   now starts a task, before the older way Moonglade uses is switched off — a spend path, so a design
