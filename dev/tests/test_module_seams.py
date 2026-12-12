@@ -388,6 +388,9 @@ SEAMS = {
     # from PixAI window and its token), the same way: one register(app, ctx), and no gallery
     # attribute moved (the sign-in and its renewal stay in moonglade.mirror).
     "moonglade.routes_mirror": {"from": "moonglade.gallery", "names": []},
+    # 3.24: the read-only video catalog routes (/api/video/catalog, the template art), a new
+    # module rather than a move: one register(app, ctx), no gallery attribute moved.
+    "moonglade.routes_video": {"from": "moonglade.gallery", "names": []},
     # Split phase 4: the branding routes (the public branding art, badge thumbnails, feat masks
     # and the branding panel's API), the same way: one register(app, ctx), and no gallery
     # attribute moved.
@@ -1840,6 +1843,23 @@ SOURCE_READERS_REVIEWED = {
         "tests/test_settings_store.py", "tests/test_setup_prepare.py",
         "tests/test_task_model_detail_document.py", "tests/test_telemetry.py",
         "tools/export_design_kit.py")),
+    # 3.24: moonglade.routes_video is a NEW module (the video catalog routes), not a move: no
+    # name left gallery, so every reader of gallery's source still finds what it reads there.
+    *((_r, "moonglade.routes_video") for _r in (
+        "tests/test_app_paths.py", "tests/test_artworks_adhoc.py",
+        "tests/test_bonjour.py", "tests/test_branding.py",
+        "tests/test_branding_tree_rules.py", "tests/test_catalog_verbs.py",
+        "tests/test_catchup_query.py", "tests/test_csrf_coverage.py",
+        "tests/test_evidence_counters.py", "tests/test_first_party_sources.py",
+        "tests/test_history_feed_document.py", "tests/test_living_library.py",
+        "tests/test_logging.py", "tests/test_loom_p_routes.py",
+        "tests/test_move_edges.py", "tests/test_network.py",
+        "tests/test_outside_notice.py", "tests/test_pack_file_name.py",
+        "tests/test_pack_file_type.py", "tests/test_security_review_fixes.py",
+        "tests/test_server_one_module.py", "tests/test_server_stop_record.py",
+        "tests/test_settings_store.py", "tests/test_setup_prepare.py",
+        "tests/test_split_complete.py", "tests/test_task_model_detail_document.py",
+        "tests/test_telemetry.py")),
     # Split phase 4: the import routes -> moonglade.routes_import. Three readers slice the moved
     # text and read routes_import now: test_doc_truth_residuals (the /api/import-local tier pin;
     # it read gallery.py for nothing else, so it left SOURCE_READERS above and is not listed here),

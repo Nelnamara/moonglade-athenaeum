@@ -647,17 +647,18 @@ allows).
 | V4.0 Lite Preview (`v4.0.1`, default) | 5-15s | Yes (V4.0 cards) | First Frame · First+Last · Multi-Reference |
 | Tsubaki Video (`tbkv1.0.1`) | 5-15s | Not established — the cost badge checks each clip | First Frame · First+Last · Multi-Reference |
 | Tsubaki Video Flash (`tbkv1.0`) | 5-15s | Not established — the cost badge checks each clip | First Frame · First+Last · Multi-Reference |
-| V3.2 (`v3.2`) — retired by PixAI on 23 Nov 2026 at 03:00 UTC; not offered after that, and a recipe naming it uses V4.0 Lite Preview | 10s | Yes (V4.0 cards) | First Frame · First+Last |
 | V3.0 Lite (`v3.0.2`) | 5 or 10s | Yes (V4.0 cards) | First Frame · First+Last |
-| V3.0 (High Consistency) (`v3.0`) | 10s | Yes (V4.0 cards) | First Frame · First+Last |
-| V3.0 Flash (`v3.0.1`) | 10s | **No — never covered** | First Frame only |
-| V2.7 (High Dynamics) (`v2.7`) | 10s | **No — never covered** | First Frame only |
+
+**No longer offered.** PixAI's own video list no longer carries V3.2 (retired 23 Nov 2026),
+V3.0 (High Consistency), V3.0 Flash or V2.7, so neither the drawer, the Loom nor `--video-model`
+offers them from 3.24. Videos you already made with them stay in your library with their
+engine named, and a recipe or Remix naming one of them uses V4.0 Lite Preview. (V3.0 Flash and
+V2.7 were never covered by a free card.)
 
 Notes:
-- **Multi-Reference (R2V) only works on the V4.2 pair, the V4.0 pair and the Tsubaki pair.** First+Last (FLF)
-  also works on the three V3.0-generation models. V3.0 Flash and V2.7 only ever offer First Frame
-  (I2V) — the drawer hides the mode buttons a model can't do rather than letting you
-  submit a combination PixAI would reject.
+- **Multi-Reference (R2V) only works on the V4.2 pair, the V4.0 pair and the Tsubaki pair.** V3.0
+  Lite offers First Frame and First+Last — the drawer hides the mode buttons a model can't do
+  rather than letting you submit a combination PixAI would reject.
 - **V4.2 and V4.2 Lite** take **no negative prompt and no camera move** (as the Tsubaki engines
   below), and can generate audio. A **private** send on an engine PixAI does not offer private
   mode for is refused in the web app before anything is sent ("PixAI doesn't offer private mode
@@ -673,8 +674,8 @@ Notes:
   engines have run on PixAI's own site; Moonglade now sends them the way the site does, on
   PixAI's current routes. The first real run of each mode from Moonglade is the proof it goes
   through.
-- **Free cards are V4.0-specific.** V3.0 Flash and V2.7 always cost real credits — the
-  drawer's cost badge correctly reads "no card" for them; that's expected, not a bug.
+- **Free cards are V4.0-specific.** On an engine no card covers, the drawer's cost badge
+  reads "no card"; that's expected, not a bug.
 - **A longer clip costs more tickets.** A video card is a book of tickets and a clip uses
   one per 5 seconds (5s = 1, 10s = 2, 15s = 3), so "you have a V4.0 card" is not the whole
   question — see [Free cards and videos](#free-cards-and-videos).

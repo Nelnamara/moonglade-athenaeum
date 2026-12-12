@@ -11743,12 +11743,13 @@ def test_the_video_tab_shows_a_card_per_model_with_its_price_for_this_picture(lo
     page.wait_for_selector(".mgd-mcards", state="visible")
     _settle(page)
     cards = _video_cards(page, ".mgdock")
-    assert len(cards) >= 8, cards
+    assert len(cards) == 7, cards        # 3.24: the engines PixAI still offers (VIDEO_PICKER_ENGINES)
     cur = [c for c in cards if c["use"] == "in use"]
     assert [c["title"] for c in cur] == ["V4.0 Lite Preview"], cards
     assert cur[0]["caps"] == ["multi-ref", "audio", "15s", "end-frame", "default"]
     assert cur[0]["lines"][0] == "First Frame · First & Last · Multi-Reference"
-    assert all(c["lines"][1] == "pick a picture" for c in cards), [c["lines"] for c in cards]
+    # 3.24 (board 1A): modes, the engine's length range, one price at the slider's length, the card line.
+    assert all(c["lines"][2] == "pick a picture" for c in cards), [c["lines"] for c in cards]
     assert asked == [], "nothing is priced without a picture"
     go = ".mgdock-gocol .mgdock-gen"   # the video drawer portals its Go into the column's slot
     # Entering a mode or a field re-prices at once: usePriceProbe.refresh blanks the button's
@@ -11762,7 +11763,7 @@ def test_the_video_tab_shows_a_card_per_model_with_its_price_for_this_picture(lo
                   ".setRefs([{media_id: '424242', thumb: '/thumbs/424242.jpg'}])")
     try:
         page.wait_for_function("""() => { const c = document.querySelector('.mgd-mcard.cur .mgd-mcprice');
-            return c && c.textContent === '5s 27,500 · 10s 55,000 · 15s 82,500'; }""")
+            return c && c.textContent === '≈ 27,500 credits'; }""")
     except _PlaywrightTimeout:
         raise AssertionError("the card in use never priced: %r / asked %r"
                              % (_video_cards(page, ".mgdock")[:2], asked[:3])) from None
@@ -11771,14 +11772,16 @@ def test_the_video_tab_shows_a_card_per_model_with_its_price_for_this_picture(lo
     _settle(page)
     cards = {c["title"]: c for c in _video_cards(page, ".mgdock")}
     lite = cards["V4.0 Lite Preview"]
-    assert lite["lines"][2] == "Your free card covers this" and lite["cover"], lite
+    assert lite["lines"][1] == "5–15 s" and lite["lines"][3] == "Your free card covers this" \
+        and lite["cover"], lite
     assert lite["coverColor"] == _token_color(page, "--emerald")
     flash = cards["Tsubaki Video Flash"]
     assert flash["lines"] == ["First Frame · First & Last · Multi-Reference · no negative, no camera",
-                              "5s 11,900 · 10s 23,800 · 15s 35,700", "No free card covers this"], flash
+                              "5–15 s", "≈ 11,900 credits", "No free card covers this"], flash
     assert "cheap" in flash["caps"]
-    v27 = cards["V2.7 (High Dynamics)"]
-    assert v27["lines"][1] == "5s 28,000 · 10s 56,000" and v27["lines"][2] == "Never card-covered", v27
+    assert "V2.7 (High Dynamics)" not in cards, "3.24 offers only the engines PixAI still lists"
+    lite30 = cards["V3.0 Lite"]
+    assert lite30["lines"][1] == "5 or 10 s" and lite30["lines"][2] == "≈ 9,000 credits", lite30
     for c in cards.values():
         assert c["right"] <= c["vw"] and c["left"] >= 0, c
     assert len({json.dumps(b, sort_keys=True) for b in asked}) == len(asked), "each payload is asked once"
@@ -11806,8 +11809,8 @@ def test_the_phone_video_mode_shows_the_model_cards_inside_the_screen(logged_in_
     page.locator(".cm-videohost .mgd-mcards").scroll_into_view_if_needed()
     _settle(page)
     cards = _video_cards(page, ".cm-videohost")
-    assert len(cards) >= 8 and all(c["left"] >= 0 and c["right"] <= c["vw"] for c in cards), cards
-    assert all(c["lines"][1] == "pick a picture" for c in cards)
+    assert len(cards) == 7 and all(c["left"] >= 0 and c["right"] <= c["vw"] for c in cards), cards
+    assert all(c["lines"][2] == "pick a picture" for c in cards)
     # Entering Video mode re-prices at once: usePriceProbe.refresh blanks the button to
     # "checking the price…" synchronously and settles on the idle words only after
     # PRICE_DEBOUNCE_MS (250ms); _settle is two frames. Wait for the settled state.

@@ -778,3 +778,24 @@ def test_the_report_lock_retries_when_windows_answers_permission_denied(tmp_path
     with integ._ReportLock(tmp_path) as lk:
         assert lk.held and paths.records_path(tmp_path, integ.REPORT_LOCK).exists()
     assert calls["n"] == 2 and not paths.records_path(tmp_path, integ.REPORT_LOCK).exists()
+
+
+def test_a_run_that_finishes_before_the_answer_still_reports_started(tmp_path, monkeypatch):
+    # The race a fast Mac hit: the worker thread finished a one-file run (a refusal) before
+    # start() read its own status, so `running` was already False and the route answered
+    # started: false for a run that did start. Forced here by finishing the run inside start().
+    out = _broken_library(tmp_path)
+    session = FakeMediaSession({"109": (_png(), "image/png")})
+    monkeypatch.setattr(core, "_make_session", lambda *a, **k: session)
+    app = create_app(out)
+    runner = app.extensions["mg_integrity_fix"]
+    real_start = runner.start
+
+    def start_and_finish(items):
+        real_start(items)
+        runner.wait(10)
+        return runner.status()
+    monkeypatch.setattr(runner, "start", start_and_finish)
+    cli = login_test_client(app)
+    d = cli.post("/api/integrity/fix", json=with_csrf(cli, {"items": _items(["109"])})).get_json()
+    assert d["running"] is False and d["started"] is True

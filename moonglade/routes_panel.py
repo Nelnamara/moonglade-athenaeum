@@ -152,7 +152,10 @@ def register(app, ctx):
         st = _fix_runner.start(items[:5000])
         if st is None:
             return jsonify({"error": "A fix is already running.", "busy": True}), 409
-        st["started"] = bool(st["running"])
+        # A run was started when it got a job id. Not `running`: on a fast machine the worker
+        # thread can finish a short run (a refusal, one small file) before start() reads its
+        # own status, and a finished run is still one that started (seen on an M-series Mac).
+        st["started"] = bool(st.get("job_id"))
         return jsonify(st)
 
     @app.route("/api/integrity/fix/status")
