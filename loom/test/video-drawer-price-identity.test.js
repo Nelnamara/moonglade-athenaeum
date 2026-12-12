@@ -63,7 +63,9 @@ describe("<VideoDrawer> rides the shared price probe", () => {
   });
 
   test("canGo reads the probe's verdict, and the v4.0 caution still rides the badge", () => {
-    assert.match(src, /const canGo = !s\.hostBusy && !s\.rendering && probe\.canSubmit;/);
+    // ...and a shot's template this drawer cannot apply blocks it too (never sent as a plain
+    // reference video -- 3.24 review H1).
+    assert.match(src, /const canGo = !s\.hostBusy && !s\.rendering && probe\.canSubmit && !templateBlocked\(s\);/);
     assert.match(src, /const warn = s\.model === "v4\.0" \? "V4\.0 full — ~2\.5× Lite" : "";/,
       "v4.0 full is ~2.5x Lite (210k for a 15s clip) -- the badge must still say so");
     assert.match(src, /<CostBadge ref=\{costRef\}[^\n]*warn=\{warn\}/);

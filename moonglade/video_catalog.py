@@ -9,12 +9,16 @@ Two lists the Video drawer and the Loom read through GET /api/video/catalog:
 * templates(): PixAI's video templates, each shaped from its detail and its recipe. Three GET
   reads on the API key through backup._rest_get (the road every other /v2 read here uses):
   GET /ai-tools/video-templates, GET /ai-tools/video-templates/<toolId>, GET /recipes/<recipeId>.
-  A template whose detail or recipe cannot be read, whose engine or slot kind is unknown, is left
-  out. Cached for a day; clear_cache() is the Control Panel refresh's hook.
+  A template whose detail or recipe cannot be read, whose engine or slot kind is unknown, whose
+  public slot names a path its kind does not own, or whose clip has no known length, is left out.
+  A read that gives no template at all (the list unreadable, empty, or every template left out)
+  is held for the short failure TTL only, never the day; clear_cache() is the Control Panel
+  refresh's hook.
 
 Nothing here writes or spends.
 """
 import logging
+import re
 import threading
 import time
 
@@ -36,7 +40,6 @@ _FALLBACK_LABELS = {"v4.2": "V4.2", "v4.2.1": "V4.2 Lite", "v4.0": "V4.0 Preview
 _FALLBACK_VERSION_IDS = {"v4.2": "2079432504955111333", "v4.2.1": "2087325148297515304"}
 
 _KNOWN_SLOT_KINDS = {"text": "pixai", "video": "pixai", "image": "user", "setting": "user"}
-_UNTIMED_CLIP_S = 15.0           # a clip with no duration counts 15 s, as PixAI's own pricing does
 _TTL = 86400.0
 _FAIL_TTL = 60.0
 _CDN_HOST = "images-ng.pixai.art"
@@ -204,57 +207,93 @@ def _names():
     return val
 
 
+# Where each public slot kind may write (DESIGN_3.24 S0, C5): a slot whose path is not its
+# kind's is never applied -- the template is left out.
+_PROMPT_PATH = "/referenceVideo/prompt"
+_IMAGE_PATH = re.compile(r"^/referenceVideo/referenceImageMediaIds/(0|[1-9][0-9]?)$")
+_VIDEO_PATH = re.compile(r"^/referenceVideo/referenceVideoMediaIds/(0|[1-9][0-9]?)$")
+_SETTING_PATHS = {"duration": "/referenceVideo/duration", "aspectRatio": "/referenceVideo/ratio",
+                  "audio": "/referenceVideo/audioLanguage"}
+
+
+def _seconds(v):
+    """A positive real number of seconds, or None (unknown)."""
+    if isinstance(v, bool):
+        return None
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return None
+    return f if f > 0 and f == f and f != float("inf") else None
+
+
 def _public(recipe, specs):
-    """The publicSlots -> (prompt, fill, imageIndex, defaultSeconds, userSettings) or None."""
+    """The publicSlots -> (prompt, fill, defaults) or None (the template is left out).
+
+    Each public slot is tied to its kind's path: the text only at /referenceVideo/prompt, the one
+    image only at referenceImageMediaIds/0 (the owner's picture replaces it), a clip only at
+    referenceVideoMediaIds/N with its length from the SAME slot's spec (publicSlots[i] <->
+    slotSpecs[slotIndex i]; an unknown length is refused, never guessed), and the duration,
+    ratio and audio slots only as the form's starting values (`defaults`), never a lock."""
     pubs = recipe.get("publicSlots")
     if not isinstance(pubs, list) or not pubs:
         return None
-    fill, prompt, img_idx, secs, settings = [], None, None, None, []
-    vdurs = [sp.get("duration") for sp in sorted(
-        (x for x in specs if isinstance(x, dict) and x.get("kind") == "video"),
-        key=lambda x: x.get("slotIndex") or 0)]
-    nvid = 0
-    for ps in pubs:
+    by_index = {}
+    for sp in specs:
+        if isinstance(sp, dict) and isinstance(sp.get("slotIndex"), int):
+            by_index[sp["slotIndex"]] = sp
+    fill, prompt, n_img, vids = [], None, 0, {}
+    defaults = {"seconds": None, "ratio": None, "audio": None}
+    for i, ps in enumerate(pubs):
         if not isinstance(ps, dict) or ps.get("kind") not in _PUB_KINDS:
             return None
         path = str(ps.get("path") or "")
-        if not path.startswith("/referenceVideo/"):
-            return None
         kind = ps["kind"]
         if kind == "text":
-            if not ps.get("text"):
+            if path != _PROMPT_PATH or prompt is not None or not isinstance(ps.get("text"), str) \
+                    or not ps["text"]:
                 return None
-            prompt = str(ps["text"])
+            prompt = ps["text"]
             fill.append({"path": path, "value": prompt})
         elif kind == "image":
-            if img_idx is not None:
-                return None                                      # exactly one image slot
-            try:
-                img_idx = int(path.rsplit("/", 1)[1])
-            except (ValueError, IndexError):
-                return None
+            m = _IMAGE_PATH.match(path)
+            if not m or m.group(1) != "0":
+                return None                                      # the owner's picture is @image1
+            n_img += 1
         elif kind == "video":
-            if not ps.get("mediaId"):
+            m = _VIDEO_PATH.match(path)
+            if not m or not ps.get("mediaId") or not str(ps["mediaId"]).isdigit():
                 return None
-            d = vdurs[nvid] if nvid < len(vdurs) else None
-            nvid += 1
-            try:
-                d = float(d) if d else _UNTIMED_CLIP_S
-            except (TypeError, ValueError):
-                d = _UNTIMED_CLIP_S
-            idx = path.rsplit("/", 1)[1]
-            fill.append({"path": path, "value": str(ps["mediaId"])})
-            fill.append({"path": "/referenceVideo/inputVideoDurations/" + idx, "value": d})
-        elif kind == "duration":
-            try:
-                secs = ps["seconds"] if isinstance(ps["seconds"], int) else float(ps["seconds"])
-            except (KeyError, TypeError, ValueError):
+            spec = by_index.get(i)
+            d = _seconds(spec.get("duration")) if isinstance(spec, dict) and \
+                spec.get("kind") == "video" else None
+            idx = int(m.group(1))
+            if d is None or idx in vids:
+                return None                                      # unknown length: left out
+            vids[idx] = (str(ps["mediaId"]), d)
+        else:                                                    # duration, aspectRatio, audio
+            if path != _SETTING_PATHS[kind]:
                 return None
-        else:                                                    # aspectRatio, audio
-            settings.append(kind)
-    if img_idx is None:
-        return None
-    return prompt, fill, img_idx, secs, settings
+            if kind == "duration":
+                secs = ps.get("seconds")
+                if isinstance(secs, bool) or not isinstance(secs, (int, float)) or secs <= 0:
+                    return None
+                defaults["seconds"] = int(secs) if float(secs).is_integer() else float(secs)
+            elif kind == "aspectRatio":
+                r = ps.get("ratio")
+                defaults["ratio"] = r.strip() if isinstance(r, str) and r.strip() else None
+            else:
+                a = ps.get("audio")
+                defaults["audio"] = a.strip().lower() if isinstance(a, str) and a.strip() else None
+    if n_img != 1:
+        return None                                              # exactly one image slot
+    if sorted(vids) != list(range(len(vids))):
+        return None                                              # clip indices with a gap
+    for idx in sorted(vids):
+        mid, d = vids[idx]
+        fill.append({"path": "/referenceVideo/referenceVideoMediaIds/{}".format(idx), "value": mid})
+        fill.append({"path": "/referenceVideo/inputVideoDurations/{}".format(idx), "value": d})
+    return prompt, fill, defaults
 
 
 def _shape(detail, recipe):
@@ -269,25 +308,24 @@ def _shape(detail, recipe):
     specs = recipe.get("slotSpecs")
     if not isinstance(specs, list) or not specs:
         return None
-    slots, clip = [], 0.0
+    slots = []
     for sp in sorted((s for s in specs if isinstance(s, dict)),
                      key=lambda s: s.get("slotIndex") or 0):
         kind = sp.get("kind")
         if kind not in _KNOWN_SLOT_KINDS:
             return None                                          # a slot kind we do not know
-        dur = sp.get("duration") if kind == "video" else None
-        if dur is not None:
-            try:
-                dur = round(float(dur), 2)
-            except (TypeError, ValueError):
-                dur = None
-        if kind == "video":
-            clip += dur if dur else _UNTIMED_CLIP_S
+        dur = _seconds(sp.get("duration")) if kind == "video" else None
+        if kind == "video" and dur is None:
+            return None                                          # a clip of unknown length
         slots.append({"kind": kind, "owner": _KNOWN_SLOT_KINDS[kind], "duration": dur})
     pub = _public(recipe, specs)
     if pub is None:
         return None
-    prompt, fill, img_idx, def_secs, settings = pub
+    prompt, fill, defaults = pub
+    # The clip seconds as PixAI's length limit counts them: the raw sum of the clips the fill
+    # sends (unrounded, so the drawer's slider top is the server's floor(30 - raw + 0.25)).
+    clip = sum(f["value"] for f in fill
+               if f["path"].startswith("/referenceVideo/inputVideoDurations/"))
     cover = recipe.get("coverMedia") or {}
     art_url = str(cover.get("thumbnailUrl") or "")
     if not art_url.startswith("https://" + _CDN_HOST + "/"):
@@ -296,9 +334,10 @@ def _shape(detail, recipe):
     obj = {"toolId": tool_id, "recipeId": recipe_id, "name": _names().get(tool_id) or _words(tool_id), "engine": engine,
            "engineLabel": _label_of(engine), "membershipTier": tier,
            "art": ("/api/video/template-art/" + tool_id) if art_url else None,
-           "prompt": prompt, "slots": slots, "clipSeconds": round(clip, 2),
-           "fill": fill, "imageIndex": img_idx, "defaultSeconds": def_secs,
-           "userSettings": settings}
+           "prompt": prompt, "slots": slots, "clipSeconds": clip,
+           "fill": fill, "imageIndex": 0, "defaults": defaults,
+           # kept for readers of the first 3.24 shape; `defaults.seconds` is the same value
+           "defaultSeconds": defaults["seconds"]}
     return obj, art_url
 
 
@@ -334,7 +373,10 @@ def _loaded(session=None, force=False):
     now = time.monotonic()
     with _cache_lock:
         hit = _cache.get("templates")
-        if hit and not force and (now - hit[0]) < (_TTL if hit[1] is not None else _FAIL_TTL):
+        # A read that holds no template (unreadable, empty, or every one left out) is kept for
+        # the failure TTL only: a PixAI blip must not empty the shelf for a day.
+        good = hit is not None and hit[1] is not None and bool(hit[1].get("list"))
+        if hit and not force and (now - hit[0]) < (_TTL if good else _FAIL_TTL):
             return hit[1]
     try:
         val = _read_all(session)

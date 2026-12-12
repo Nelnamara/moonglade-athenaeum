@@ -1083,10 +1083,10 @@ var LoomBundle = (() => {
   var openingQuality = (saved, model) => QUALITIES.indexOf(saved) >= 0 ? saved : defaultQuality(model);
   var ratioLabel = (r) => r === "adaptive" || !r ? "Auto" : r;
   function ratioOffered(s) {
-    return !!(s && s.mode === "r2v" && RATIO_MODELS[s.model] && (!s.template || templateLetsSet(s.template, "aspectRatio")));
+    return !!(s && s.mode === "r2v" && RATIO_MODELS[s.model]);
   }
-  function audioOffered(s) {
-    return !(s && s.template) || templateLetsSet(s.template, "audio");
+  function audioOffered() {
+    return true;
   }
   function ratioForPayload(s) {
     const r = s && s.ratio;
@@ -1164,7 +1164,7 @@ var LoomBundle = (() => {
     if (!t || !t.toolId || !t.recipeId || !t.engine) return false;
     if (!pickerModels(now2).some((m) => m.value === t.engine)) return false;
     const slots = Array.isArray(t.slots) ? t.slots : [];
-    return slots.every((sl) => !!templateSlotRole(sl));
+    return slots.every((sl) => !!templateSlotRole(sl) && (templateSlotRole(sl) !== "clip" || Number(sl.duration) > 0));
   }
   function templateWords(toolId) {
     const w = String(toolId || "").split("-").filter(Boolean);
@@ -1188,11 +1188,20 @@ var LoomBundle = (() => {
   }
   function templateClipSeconds(t) {
     if (t && t.clipSeconds != null && isFinite(Number(t.clipSeconds))) return Math.max(0, Number(t.clipSeconds));
-    return templateSlots(t).filter((x) => x.role === "clip").reduce((n, x) => n + (x.duration != null ? x.duration : 15), 0);
+    return templateSlots(t).filter((x) => x.role === "clip").reduce((n, x) => n + (x.duration != null ? x.duration : 0), 0);
   }
-  function templateLetsSet(t, kind) {
-    if (!t) return true;
-    return Array.isArray(t.userSettings) ? t.userSettings.indexOf(kind) >= 0 : true;
+  function templateDefaults(t) {
+    const d = t && t.defaults && typeof t.defaults === "object" ? t.defaults : {};
+    const secs2 = d.seconds != null ? d.seconds : t ? t.defaultSeconds : null;
+    return {
+      seconds: secs2 != null && isFinite(Number(secs2)) ? Number(secs2) : null,
+      ratio: typeof d.ratio === "string" && d.ratio ? d.ratio : null,
+      audio: typeof d.audio === "string" && d.audio ? d.audio.toLowerCase() : null
+    };
+  }
+  var TEMPLATE_UNAVAILABLE = "This shot's template isn't available right now \u2014 nothing will be sent";
+  function templateBlocked(s) {
+    return !!(s && s.templateMissing);
   }
   function templatePayload(t) {
     return { recipe_id: String(t.recipeId), tool_id: String(t.toolId) };
@@ -1215,9 +1224,25 @@ var LoomBundle = (() => {
         slots: (s.slots || []).slice(),
         imgSlots: (s.imgSlots || []).slice(),
         vidSlots: (s.vidSlots || []).slice(),
-        audSlot: s.audSlot || null
+        audSlot: s.audSlot || null,
+        ratio: s.ratio,
+        audioGen: s.audioGen,
+        audioLanguage: s.audioLanguage
       };
     }
+    s.templateMissing = "";
+    holdTemplate(s, t);
+    s.modeNote = "";
+    const d = templateDefaults(t);
+    if (d.seconds != null) s.duration = Math.round(d.seconds);
+    if (d.ratio && VIDEO_RATIOS.indexOf(d.ratio) >= 0) s.ratio = d.ratio;
+    if (d.audio && AUDIO_LANGS.some(([v]) => v === d.audio)) {
+      s.audioGen = true;
+      s.audioLanguage = d.audio;
+    }
+    applyModelGating(s, false, now2);
+  }
+  function holdTemplate(s, t) {
     const first = (primaryBank(s) || []).find((x) => x && x.media_id) || null;
     s.template = t;
     s.model = t.engine;
@@ -1226,9 +1251,6 @@ var LoomBundle = (() => {
     s.imgSlots = [first].concat(Array(n - 1).fill(null));
     s.vidSlots = [null];
     s.audSlot = null;
-    s.modeNote = "";
-    if (t.defaultSeconds != null && isFinite(Number(t.defaultSeconds))) s.duration = Math.round(Number(t.defaultSeconds));
-    applyModelGating(s, false, now2);
   }
   function removeTemplate(s, now2) {
     const was = s.preTemplate;
@@ -1242,6 +1264,9 @@ var LoomBundle = (() => {
       if (was.duration != null) s.duration = was.duration;
       s.vidSlots = was.vidSlots;
       s.audSlot = was.audSlot;
+      if (was.ratio !== void 0) s.ratio = was.ratio;
+      if (was.audioGen !== void 0) s.audioGen = was.audioGen;
+      if (was.audioLanguage !== void 0) s.audioLanguage = was.audioLanguage;
     }
     s.modeNote = "";
     applyModelGating(s, false, now2);
@@ -1282,10 +1307,14 @@ var LoomBundle = (() => {
   }
   function applyPrefill(s, o) {
     o = o || {};
-    if (o.template !== void 0 || !o.same_shot) {
+    const keepTpl = !!(o.same_shot && o.template && s.template && o.template.toolId === s.template.toolId);
+    const keptPre = keepTpl ? s.preTemplate : null;
+    if (!keepTpl && (o.template !== void 0 || !o.same_shot)) {
       s.template = null;
       s.preTemplate = null;
     }
+    if (o.template_missing) s.templateMissing = String(o.template_missing);
+    else if (o.template !== void 0 || !o.same_shot) s.templateMissing = "";
     const note3 = s.modeNote || "";
     const keptNote = o.same_shot && note3.indexOf(NO_VIDEO_REFS_NOTE) < 0 ? note3 : "";
     s.modeNote = "";
@@ -1319,7 +1348,10 @@ var LoomBundle = (() => {
     if (o.audio_ref !== void 0) s.audSlot = o.audio_ref ? { media_id: String(o.audio_ref.media_id), filename: o.audio_ref.filename || "audio ref" } : null;
     if (imgList && s.mode === "r2v") s.slots = [null];
     if (keptNote) s.modeNote = keptNote;
-    if (o.template && o.template.toolId && o.template.engine) applyTemplate(s, o.template, o.now);
+    if (keepTpl) {
+      holdTemplate(s, o.template.engine ? o.template : s.template);
+      s.preTemplate = keptPre;
+    } else if (o.template && o.template.toolId && o.template.engine) applyTemplate(s, o.template, o.now);
     applyModelGating(s);
     return { setPrompt: o.prompt != null ? o.prompt : null };
   }
@@ -1341,8 +1373,8 @@ var LoomBundle = (() => {
       video_refs,
       audio_refs,
       duration: +s.duration,
-      // Off while a template locks the audio setting (the switch is disabled there).
-      audio: audioOffered(s) ? s.audioGen : false,
+      // Always the owner's switch; a template only sets where it starts (C5 `defaults`).
+      audio: s.audioGen,
       video_model: s.model,
       camera_movement: s.mode !== "r2v" ? modelTakes(s.model, "camera") ? s.camera : "unset" : "",
       quality: s.quality,
@@ -1720,10 +1752,11 @@ var LoomBundle = (() => {
     const allVids = shotVideoRefs(e).map((r) => r.source);
     const vids = allVids.slice(0, refCap(engine, "videos"));
     const tpl = shotTemplate(c);
+    const sentImgs = tpl ? imgs.slice(0, 1) : imgs;
     return {
-      mode: c.mode,
+      mode: tpl ? "R2V" : c.mode,
       prompt: shotText(e, project, imgSrc),
-      images: imgs.map((x) => x.d),
+      images: sentImgs.map((x) => x.d),
       video_refs: tpl ? [] : vids,
       duration: clampDuration(engine, c.duration),
       quality: project.draft ? "basic" : "professional",
@@ -1748,10 +1781,10 @@ var LoomBundle = (() => {
       // Client-only, like hasInput (never fingerprinted, never POSTed): what the shot holds
       // that this payload leaves out -- see the two comments above.
       held: {
-        images: all.length - imgs.length,
+        images: all.length - sentImgs.length,
         videos: tpl ? allVids.length : drawerModeFor(c.mode) === "r2v" ? allVids.length - vids.length : 0
       },
-      hasInput: imgs.length + (tpl ? 0 : vids.length) > 0
+      hasInput: sentImgs.length + (tpl ? 0 : vids.length) > 0
     };
   };
   var shotThumbIds = (entry, project) => {
@@ -2605,8 +2638,8 @@ ${"=".repeat(48)}
       if (!s.ownAudio) return;
       const a = s.start, b = Math.min(s.end, bedLen);
       if (b <= a) return;
-      const last2 = windows[windows.length - 1];
-      if (last2 && Math.abs(last2.end - a) < 1e-9) last2.end = b;
+      const last3 = windows[windows.length - 1];
+      if (last3 && Math.abs(last3.end - a) < 1e-9) last3.end = b;
       else windows.push({ start: a, end: b });
     });
     return { cutLen, bedLen, db: clampBedDb(bed.db), duckDb: BED_DUCK_DB, fadeIn, fadeOut, windows };
@@ -7134,20 +7167,23 @@ ${"=".repeat(48)}
   }
 
   // ../gallery/src/gen/videoCatalog.js
+  var RETRY_MS = 3e4;
   var pending = null;
+  var last = null;
+  var lastAt = -Infinity;
+  var complete = false;
+  var clock = () => Date.now();
+  var hasTemplates = (d) => !!(d && Array.isArray(d.templates) && d.templates.length);
   function fetchVideoCatalog() {
-    if (!pending) {
-      pending = Promise.resolve().then(() => apiGet("/api/video/catalog")).then((d) => {
-        if (!d || d.error || typeof d !== "object") {
-          pending = null;
-          return null;
-        }
-        return d;
-      }, () => {
-        pending = null;
-        return null;
-      });
-    }
+    if (pending) return pending;
+    if (complete || clock() - lastAt < RETRY_MS) return Promise.resolve(last);
+    pending = Promise.resolve().then(() => apiGet("/api/video/catalog")).then((d) => !d || d.error || typeof d !== "object" ? null : d, () => null).then((d) => {
+      if (d) last = d;
+      complete = hasTemplates(d);
+      lastAt = clock();
+      pending = null;
+      return d || last;
+    });
     return pending;
   }
 
@@ -7508,6 +7544,8 @@ ${"=".repeat(48)}
       // drawer as it was before it, which Remove puts back.
       template: null,
       preTemplate: null,
+      templateMissing: "",
+      // the tool id of a shot's template this drawer cannot apply (blocks Go)
       negative: "",
       modeNote: "",
       rendering: false,
@@ -7522,28 +7560,33 @@ ${"=".repeat(48)}
     const [, force] = useState(0);
     const rerender = useCallback(() => force((n) => n + 1), []);
     const catRef = useRef(null);
-    const pendingTpl = useRef("");
+    const live = useRef(true);
     useEffect(() => {
-      let live = true;
-      fetchVideoCatalog().then((c) => {
-        if (!live || !c) return;
-        catRef.current = c;
-        const want = pendingTpl.current;
-        pendingTpl.current = "";
-        const t = want ? catalogTemplates(c).find((x) => x.toolId === want) : null;
-        if (t && !(st.current.template && st.current.template.toolId === want)) {
-          applyTemplate(st.current, t);
-          followQuality();
-          syncPlaceholder();
-          rerender();
-          reprice();
-          return;
-        }
-        rerender();
-      });
+      live.current = true;
       return () => {
-        live = false;
+        live.current = false;
       };
+    }, []);
+    const landCatalog = (c) => {
+      if (!live.current || !c) return;
+      catRef.current = c;
+      const want = st.current.templateMissing;
+      const t = want ? catalogTemplates(c).find((x) => x.toolId === want) : null;
+      if (t) {
+        applyTemplate(st.current, t);
+        followQuality();
+        syncPlaceholder();
+        rerender();
+        reprice();
+        return;
+      }
+      rerender();
+    };
+    const askCatalog = () => {
+      fetchVideoCatalog().then(landCatalog);
+    };
+    useEffect(() => {
+      askCatalog();
     }, []);
     const qSaved = useRef("");
     const qPinned = useRef(false);
@@ -7804,6 +7847,7 @@ ${"=".repeat(48)}
       slideTo(st.current.duration + (e.key === "PageUp" ? 5 : -5));
     };
     const pickTemplate = (t) => {
+      const audioWas = { gen: st.current.audioGen, lang: st.current.audioLanguage };
       applyTemplate(st.current, t);
       followQuality();
       syncPlaceholder();
@@ -7815,9 +7859,19 @@ ${"=".repeat(48)}
         model: st.current.model,
         duration: st.current.duration
       });
+      if (st.current.audioGen !== audioWas.gen || st.current.audioLanguage !== audioWas.lang) {
+        emit7("mg-audio-commit", { audioGen: st.current.audioGen, audioLanguage: st.current.audioLanguage });
+      }
     };
     const removeTemplate2 = () => {
       if (st.current.template) pickTemplate(st.current.template);
+    };
+    const dropMissingTemplate = () => {
+      if (!st.current.templateMissing) return;
+      st.current.templateMissing = "";
+      rerender();
+      reprice();
+      emit7("mg-template-commit", { recipe: null, model: st.current.model, duration: st.current.duration });
     };
     const onShelfKey = (e) => {
       if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
@@ -7852,6 +7906,7 @@ ${"=".repeat(48)}
     const flfMissingStart2 = () => flfMissingStart(st.current);
     const build2 = useCallback(() => {
       const p = payload();
+      if (templateBlocked(st.current)) return { payload: p, idle: TEMPLATE_UNAVAILABLE + "." };
       if (!hasAnyRef(p)) {
         return { payload: p, idle: st.current.template ? "Add your picture to see the cost." : st.current.mode === "r2v" ? "Pick at least one reference to see the cost." : "Pick a source image to see the cost." };
       }
@@ -7873,6 +7928,10 @@ ${"=".repeat(48)}
     const elapsedLabel2 = (ms) => ms < 36e5 ? Math.round(ms / 6e4) + "m" : Math.round(ms / 36e4) / 10 + "h";
     const doGenerate = async () => {
       const s2 = st.current, p = payload();
+      if (templateBlocked(s2)) {
+        pushLine({ kind: "error", text: TEMPLATE_UNAVAILABLE + "." });
+        return;
+      }
       if (!hasAnyRef(p)) {
         pushLine({ kind: "error", text: s2.template ? "Add your picture first." : s2.mode === "r2v" ? "Pick at least one reference first." : "Pick a source image first." });
         return;
@@ -8007,11 +8066,12 @@ ${"=".repeat(48)}
       reprice();
     };
     const prefill = (o) => {
+      let missing = "";
       if (o && o.template !== void 0) {
         const want = o.template && String(o.template.toolId || o.template.tool_id || "");
         const t = want ? catalogTemplates(catRef.current).find((x) => x.toolId === want) : null;
-        pendingTpl.current = want && !catRef.current ? want : "";
-        o = { ...o, template: t || null };
+        missing = want && !t ? want : "";
+        o = { ...o, template: t || null, ...missing ? { template_missing: missing } : {} };
       }
       const r = applyPrefill(st.current, o);
       qPinned.current = !!(o && o.quality != null);
@@ -8020,6 +8080,7 @@ ${"=".repeat(48)}
       if (r.setPrompt != null) promptSet(r.setPrompt);
       rerender();
       reprice();
+      if (missing) askCatalog();
     };
     const flushPromptEdit = () => {
       clearTimeout(chipTimer.current);
@@ -8068,7 +8129,7 @@ ${"=".repeat(48)}
     const allowedModes = MODEL_VMODES[s.model] || ["i2v", "flf", "r2v"];
     const chosenModel = MODELS.find((m) => m.value === s.model);
     const isR2v = s.mode === "r2v";
-    const canGo = !s.hostBusy && !s.rendering && probe.canSubmit;
+    const canGo = !s.hostBusy && !s.rendering && probe.canSubmit && !templateBlocked(s);
     const warn = s.model === "v4.0" ? "V4.0 full \u2014 ~2.5\xD7 Lite" : "";
     const audioOn = audioOffered(s);
     const lenRange = durationRange(s.model, inputSeconds(s));
@@ -8320,7 +8381,7 @@ ${"=".repeat(48)}
         disabled: !canGo,
         busy: !!s.rendering,
         busyLabel: "Rendering\u2026",
-        title: s.rendering ? "Rendering\u2026" : canGo ? "Submit \u2014 this spends credits or a card" : "Waiting for the cost to settle for these settings",
+        title: s.rendering ? "Rendering\u2026" : canGo ? "Submit \u2014 this spends credits or a card" : templateBlocked(s) ? TEMPLATE_UNAVAILABLE : "Waiting for the cost to settle for these settings",
         label: inDock ? "\u2726 Generate video" : "Generate video",
         onPress: doGenerate
       }
@@ -8408,7 +8469,7 @@ ${"=".repeat(48)}
         /* @__PURE__ */ react_global_shim_default.createElement("b", null, t.name),
         /* @__PURE__ */ react_global_shim_default.createElement("span", null, t.engineLabel || t.engine, t.membershipTier ? " \xB7 " + t.membershipTier : "")
       );
-    }))) : null, tpl ? /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-applied" }, "Template ", /* @__PURE__ */ react_global_shim_default.createElement("b", null, tpl.name), " \xB7 ", tpl.engineLabel || (chosenModel ? chosenModel.label : s.model), /* @__PURE__ */ react_global_shim_default.createElement("span", { className: "mgd-lockline" }, "Model set by the template"), /* @__PURE__ */ react_global_shim_default.createElement("button", { type: "button", className: "mgd-x", onClick: removeTemplate2 }, "Remove")) : null, /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-lower" }, /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-slab", style: { animationDelay: "0ms" } }, /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-sec" }, "Shot mode"), /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-seg", role: "tablist" }, shotModes.map((sm) => /* @__PURE__ */ react_global_shim_default.createElement(
+    }))) : null, tpl ? /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-applied" }, "Template ", /* @__PURE__ */ react_global_shim_default.createElement("b", null, tpl.name), " \xB7 ", tpl.engineLabel || (chosenModel ? chosenModel.label : s.model), /* @__PURE__ */ react_global_shim_default.createElement("span", { className: "mgd-lockline" }, "Model set by the template"), /* @__PURE__ */ react_global_shim_default.createElement("button", { type: "button", className: "mgd-x", onClick: removeTemplate2 }, "Remove")) : templateBlocked(s) ? /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-applied", role: "status" }, TEMPLATE_UNAVAILABLE, ".", /* @__PURE__ */ react_global_shim_default.createElement("button", { type: "button", className: "mgd-x", onClick: dropMissingTemplate }, "Remove")) : null, /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-lower" }, /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-slab", style: { animationDelay: "0ms" } }, /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-sec" }, "Shot mode"), /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgd-seg", role: "tablist" }, shotModes.map((sm) => /* @__PURE__ */ react_global_shim_default.createElement(
       "button",
       {
         key: sm.v,
@@ -8883,7 +8944,7 @@ ${"=".repeat(48)}
   var started = false;
   var timer = null;
   var seeded = false;
-  var last = {};
+  var last2 = {};
   var subs4 = /* @__PURE__ */ new Set();
   function emit4() {
     subs4.forEach((fn) => fn({ jobs, open }));
@@ -8919,25 +8980,25 @@ ${"=".repeat(48)}
   function toastTransitions(rows) {
     rows.forEach((j) => {
       const st = j.status || "running";
-      const prev = last[j.job_id];
+      const prev = last2[j.job_id];
       if (j.type === "claim") {
-        last[j.job_id] = st;
+        last2[j.job_id] = st;
         return;
       }
       if (j.type === "update" && st === "done") {
-        last[j.job_id] = st;
+        last2[j.job_id] = st;
         return;
       }
       if (j.type === "integrity") {
-        last[j.job_id] = st;
+        last2[j.job_id] = st;
         return;
       }
       if (j.scheduled) {
-        last[j.job_id] = st;
+        last2[j.job_id] = st;
         return;
       }
       if (j.via === "inbox") {
-        last[j.job_id] = st;
+        last2[j.job_id] = st;
         return;
       }
       if (seeded && !TERMINAL[prev] && TERMINAL[st]) {
@@ -8974,7 +9035,7 @@ ${"=".repeat(48)}
           });
         }
       }
-      last[j.job_id] = st;
+      last2[j.job_id] = st;
     });
     seeded = true;
   }
@@ -9010,7 +9071,7 @@ ${"=".repeat(48)}
   var pollListeners = /* @__PURE__ */ new Set();
   function dismiss2(id) {
     apiPost("/api/jobs/dismiss", { job_id: id }).then(() => {
-      delete last[id];
+      delete last2[id];
       refresh();
     });
   }
@@ -11399,15 +11460,15 @@ ${"=".repeat(48)}
     const ql = String(q).toLowerCase();
     let qi = 0;
     let first = -1;
-    let last2 = -1;
+    let last3 = -1;
     for (let i = 0; i < s.length && qi < ql.length; i++) {
       if (s[i] !== ql[qi]) continue;
       if (first < 0) first = i;
-      last2 = i;
+      last3 = i;
       qi++;
     }
     if (qi < ql.length) return null;
-    const spread = last2 - first - (ql.length - 1);
+    const spread = last3 - first - (ql.length - 1);
     return first * 2 + spread;
   }
 
@@ -11431,8 +11492,8 @@ ${"=".repeat(48)}
     const out = [];
     const push = (v) => {
       if (!v) return;
-      const last2 = out[out.length - 1];
-      if (last2 && last2.t === "text") last2.v += v;
+      const last3 = out[out.length - 1];
+      if (last3 && last3.t === "text") last3.v += v;
       else out.push({ t: "text", v });
     };
     let at = 0;
@@ -13110,15 +13171,15 @@ ${"=".repeat(48)}
         setUp(false);
         return void 0;
       }
-      let raf = 0, timer3 = 0, last2 = 0;
+      let raf = 0, timer3 = 0, last3 = 0;
       const run = () => {
         raf = 0;
-        last2 = Date.now();
+        last3 = Date.now();
         setUp(layerOverSurface(guide.steps));
       };
       const kick = () => {
         if (raf || timer3) return;
-        const wait = LAYER_CHECK_MS - (Date.now() - last2);
+        const wait = LAYER_CHECK_MS - (Date.now() - last3);
         if (wait > 0) timer3 = setTimeout(() => {
           timer3 = 0;
           raf = requestAnimationFrame(run);
@@ -13253,8 +13314,8 @@ ${"=".repeat(48)}
     const view = vp();
     const pad = 4;
     const ring = { left: rect.left - pad, top: rect.top - pad, width: rect.width + 2 * pad, height: rect.height + 2 * pad };
-    const last2 = k === marks.length - 1;
-    const next = () => last2 ? end(true) : setK(k + 1);
+    const last3 = k === marks.length - 1;
+    const next = () => last3 ? end(true) : setK(k + 1);
     let cardStyle;
     let docked = false;
     if (phone) {
@@ -13281,7 +13342,7 @@ ${"=".repeat(48)}
       },
       /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgguide-step" }, "STEP ", k + 1, " OF ", marks.length),
       /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgguide-marktext" }, marks[k].step.tour),
-      /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgguide-markbtns" }, /* @__PURE__ */ react_global_shim_default.createElement("button", { type: "button", className: "mgguide-skip", onClick: () => end(false) }, phone ? "Skip" : "Skip tour"), /* @__PURE__ */ react_global_shim_default.createElement("button", { type: "button", className: "mgguide-primary", onClick: next, autoFocus: true }, last2 ? "Done" : "Next"))
+      /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "mgguide-markbtns" }, /* @__PURE__ */ react_global_shim_default.createElement("button", { type: "button", className: "mgguide-skip", onClick: () => end(false) }, phone ? "Skip" : "Skip tour"), /* @__PURE__ */ react_global_shim_default.createElement("button", { type: "button", className: "mgguide-primary", onClick: next, autoFocus: true }, last3 ? "Done" : "Next"))
     ));
   }
   function Notes({ guide, phone, n, onAdvance }) {

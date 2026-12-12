@@ -761,11 +761,15 @@ export const shotPayload = (entry, project, imgSrc) => {
   // animatic; approve the cut, turn Draft off, and re-generate the keepers at pro. Carried
   // on the payload so BOTH the price preview and the actual submit see the same quality.
   const tpl = shotTemplate(c);
+  // A template shot (DESIGN_3.24 5.5, contract C5) goes out as a Multi-reference video with ONE
+  // picture of the owner's -- the shot's first -- as the drawer sends it; the server refuses
+  // anything else beside a recipe, so the card never prices a body that cannot be sent.
+  const sentImgs = tpl ? imgs.slice(0, 1) : imgs;
   // THE LENGTH, gated by the drawer's range function (3.24, DESIGN_3.24 4): a shot's own length
   // stays the shot's, clamped into its engine's range (whole seconds; V3.0 Lite's 5 or 10) so
   // the card prices and sends what the drawer would show. A template's clip seconds are the
   // server's to count (the card does not hold them).
-  return { mode: c.mode, prompt: shotText(e, project, imgSrc), images: imgs.map((x) => x.d),
+  return { mode: tpl ? "R2V" : c.mode, prompt: shotText(e, project, imgSrc), images: sentImgs.map((x) => x.d),
            video_refs: tpl ? [] : vids, duration: clampDuration(engine, c.duration), quality: project.draft ? "basic" : "professional",
            generate_audio: !!c.audioGen, audio_language: c.audioLanguage || "english",
            // The Channel (Normal/Private) -- the SAME real field mg-generate-drawer's own
@@ -786,9 +790,9 @@ export const shotPayload = (entry, project, imgSrc) => {
            ...(tpl ? { template: { recipe_id: tpl.recipe_id, tool_id: tpl.tool_id } } : {}),
            // Client-only, like hasInput (never fingerprinted, never POSTed): what the shot holds
            // that this payload leaves out -- see the two comments above.
-           held: { images: all.length - imgs.length,
+           held: { images: all.length - sentImgs.length,
              videos: tpl ? allVids.length : drawerModeFor(c.mode) === "r2v" ? allVids.length - vids.length : 0 },
-           hasInput: (imgs.length + (tpl ? 0 : vids.length)) > 0 };
+           hasInput: (sentImgs.length + (tpl ? 0 : vids.length)) > 0 };
 };
 
 // Every thumbnail id this shot's payload and prompt can resolve a picture through (issue #90,

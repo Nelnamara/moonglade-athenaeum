@@ -109,7 +109,8 @@ TEMPLATE = {"toolId": "open-the-door", "recipeId": "2088069539411259426",
             "fill": [{"path": "/referenceVideo/prompt", "value": "PixAI's own prompt"},
                      {"path": "/referenceVideo/referenceVideoMediaIds/0", "value": CLIP_ID},
                      {"path": "/referenceVideo/inputVideoDurations/0", "value": 10.041667}],
-            "imageIndex": 0, "defaultSeconds": 10, "userSettings": ["aspectRatio", "audio"]}
+            "imageIndex": 0, "defaultSeconds": 10,
+            "defaults": {"seconds": 10, "ratio": None, "audio": None}}
 TPL_SPEC = {"tool_id": "open-the-door", "recipe_id": "2088069539411259426"}
 
 
@@ -551,6 +552,16 @@ def test_mutation_6_a_template_is_quoted_on_the_p_it_sends(catalog, door, monkey
     assert final["recipeIds"] == ["2088069539411259426"]
     assert seen["priced"]["referenceVideo"]["referenceVideoMediaIds"] == [CLIP_ID]
     assert seen["priced"]["referenceVideo"]["inputVideoDurations"] == [10.041667]
+    # The /task-price query differs from the card-checked and sent P in exactly one key: no
+    # recipeIds (PixAI's video form quotes `pe`, without them; only the card check `Oe` and the
+    # send carry them -- 3.24 review L3).
+    from moonglade import pricing as pricing_mod
+    q = pricing_mod._task_price_query(object(), body)
+    priceable = pricing_mod._PRICE_NESTED | pricing_mod._PRICE_SCALARS
+    assert {k for k in body if k in priceable} - set(q) == {"recipeIds"}
+    assert set(q) - set(body) == set()
+    assert json.loads(q["referenceVideo"]) == body["referenceVideo"]
+    assert body["recipeIds"] == ["2088069539411259426"]          # the send keeps it
 
 
 def test_mutation_9_a_template_never_rides_video(monkeypatch):
@@ -772,3 +783,73 @@ def test_the_cards_text_no_longer_states_a_ticket_rule(monkeypatch, capsys):
     assert "PixAI decides how many tickets a clip" in out
     assert "PixAI decides how many a clip takes" in out
     assert "needs 3" not in out and "5s of video each" not in out
+
+
+# ---------------------------------------------------------------------------
+# 3.24 review: fill paths tied to kinds (L1), the recipe's defaults (M1), the CLI (L5)
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("fill, image_index", [
+    ([{"path": "/referenceVideo/duration", "value": 10}], 0),               # duration is a default
+    ([{"path": "/referenceVideo/ratio", "value": "9:16"}], 0),               # so is the ratio
+    ([{"path": "/referenceVideo/referenceImageMediaIds/0", "value": "9"}], 0),  # never PixAI's image
+    ([{"path": "/referenceVideo/negativePrompt", "value": "x"}], 0),
+    ([{"path": "/referenceVideo/prompt", "value": 5}], 0),                   # text only
+    ([{"path": "/referenceVideo/referenceVideoMediaIds/0", "value": CLIP_ID}], 0),   # no length
+    ([{"path": "/referenceVideo/inputVideoDurations/0", "value": 10.0}], 0),          # no clip
+    ([{"path": "/referenceVideo/referenceVideoMediaIds/0", "value": CLIP_ID},
+      {"path": "/referenceVideo/inputVideoDurations/1", "value": 10.0}], 0),          # not paired
+    ([{"path": "/referenceVideo/referenceVideoMediaIds/0", "value": CLIP_ID},
+      {"path": "/referenceVideo/inputVideoDurations/0", "value": None}], 0),
+    ([{"path": "/referenceVideo/prompt", "value": "p"}], 1),                 # the owner's at 1
+])
+def test_a_fill_off_its_kinds_path_is_refused(catalog, fill, image_index):
+    catalog["open-the-door"] = dict(TEMPLATE, fill=fill, imageIndex=image_index)
+    with pytest.raises(core.LocalRefusal, match="can't be applied"):
+        _video_req(mode="R2V", images=["555"], template=dict(TPL_SPEC))
+
+
+def test_the_recipes_defaults_fill_only_what_the_payload_leaves_out(catalog):
+    catalog["open-the-door"] = dict(TEMPLATE, defaults={"seconds": 10, "ratio": "9:16",
+                                                        "audio": "japanese"})
+    rv = _video_req(mode="R2V", images=["555"], template=dict(TPL_SPEC)).parameters["referenceVideo"]
+    assert rv["ratio"] == "9:16" and rv["generateAudio"] is True and rv["audioLanguage"] == "japanese"
+    rv = _video_req(mode="R2V", images=["555"], template=dict(TPL_SPEC), ratio="1:1", audio=False,
+                    audio_language="english").parameters["referenceVideo"]
+    assert rv["ratio"] == "1:1" and rv["generateAudio"] is False and rv["audioLanguage"] == "english"
+    catalog["open-the-door"] = dict(TEMPLATE, defaults={"seconds": 10, "ratio": None,
+                                                        "audio": "none"})
+    rv = _video_req(mode="R2V", images=["555"], template=dict(TPL_SPEC)).parameters["referenceVideo"]
+    assert "ratio" not in rv and rv["generateAudio"] is True and rv["audioLanguage"] == "none"
+    rv = _video_req(mode="R2V", images=["555"], template=dict(TPL_SPEC),
+                    audio=False).parameters["referenceVideo"]
+    assert rv["generateAudio"] is False, "the owner's switch wins over the recipe's start"
+
+
+def test_the_cli_refuses_private_mode_where_the_config_has_none_before_any_upload(
+        tmp_path, monkeypatch, cli_send):
+    monkeypatch.setattr(gen_road, "_engine_takes_private", lambda vmodel: vmodel != "v4.2.1")
+    uploads = []
+    monkeypatch.setattr(core, "upload_media", lambda *a, **k: uploads.append(a) or "1")
+    local = tmp_path / "me.png"
+    local.write_bytes(b"x")
+    for confirm in (False, True):
+        with pytest.raises(core.LocalRefusal, match="private mode"):
+            gen_cli.run_reference_video(_ref_args(tmp_path, ref_image=[str(local)],
+                                                  confirm=confirm))
+    assert uploads == [] and cli_send == []
+    gen_cli.run_reference_video(_ref_args(tmp_path, vchannel="normal", confirm=True))
+    assert len(cli_send) == 1
+
+
+def test_the_cli_checks_the_v42_total_before_any_upload(tmp_path, monkeypatch, cli_send):
+    uploads = []
+    monkeypatch.setattr(core, "upload_media", lambda *a, **k: uploads.append(a) or "1")
+    monkeypatch.setattr(gen_cli._media_tools, "duration", lambda path: 22.0)
+    clip = tmp_path / "clip.mp4"
+    clip.write_bytes(b"x")
+    with pytest.raises(core.PixAIError, match="at most 8 s"):
+        gen_cli.run_reference_video(_ref_args(tmp_path, ref_video=[str(clip)], duration=10,
+                                              video_model="v4.2", vchannel="normal",
+                                              confirm=True))
+    assert uploads == [] and cli_send == []

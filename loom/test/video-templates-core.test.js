@@ -9,7 +9,9 @@ import {
   catalogTemplates, templateSlotRole, templateUsable, templateWords, templateClipSeconds,
   applyTemplate, removeTemplate, applyPrefill, buildPayload, applyModelGating, ratioOffered, audioOffered,
   VIDEO_PREFS_KEY, defaultQuality, savedQuality, openingQuality,
+  templateDefaults, templateBlocked, TEMPLATE_UNAVAILABLE,
 } from "../../gallery/src/gen/videoDrawerCore.js";
+import { fetchVideoCatalog, resetVideoCatalog, RETRY_MS } from "../../gallery/src/gen/videoCatalog.js";
 import { modelCards } from "../../gallery/src/gen/videoModelCardsCore.js";
 import { shotPayload, shotSendBody, engineOf, shotModeOf, shotTemplate, renderingLine } from "../src/loom-core.js";
 
@@ -30,12 +32,12 @@ const DOOR = {
   engineLabel: "V4.2 Lite", membershipTier: null, art: null, prompt: "Use @video1 as the reference…",
   slots: [{ kind: "text", owner: "pixai", duration: null }, { kind: "image", owner: "user", duration: null },
     { kind: "video", owner: "pixai", duration: 10.04 }, { kind: "setting", owner: "user", duration: null }],
-  clipSeconds: 10.04, defaultSeconds: 10, userSettings: ["aspectRatio", "audio"],
+  clipSeconds: 10.041667, defaults: { seconds: 10, ratio: null, audio: null }, defaultSeconds: 10,
   fill: [{ path: "/referenceVideo/prompt", value: "x" }], imageIndex: 0,
 };
 const TSUBAKI = { ...DOOR, toolId: "cozy-room", recipeId: "77", engine: "tbkv1.0", engineLabel: "Tsubaki Video Flash",
   slots: [{ kind: "text", owner: "pixai" }, { kind: "image", owner: "user" }, { kind: "duration" }, { kind: "aspectRatio" }],
-  clipSeconds: 0, defaultSeconds: 10, userSettings: ["aspectRatio"] };
+  clipSeconds: 0, defaults: { seconds: 10, ratio: "9:16", audio: "none" }, defaultSeconds: 10 };
 
 describe("the length range (C1)", () => {
   test("the table is the contract's, and every whole second fits", () => {
@@ -80,10 +82,18 @@ describe("which templates the shelf shows", () => {
     assert.deepEqual(shown.map((t) => t.name), ["Open the door", "Cozy room"]);
     assert.deepEqual(catalogTemplates(null), []);
   });
-  test("the clip's seconds: the catalog's clipSeconds, else 15 per clip without a duration", () => {
-    assert.equal(templateClipSeconds(DOOR), 10.04);
-    assert.equal(templateClipSeconds({ slots: [{ kind: "video", owner: "pixai" }] }), 15);
+  test("the clip's seconds: the catalog's raw clipSeconds; a clip of unknown length hides the template", () => {
+    assert.equal(templateClipSeconds(DOOR), 10.041667, "unrounded, as the server counts it");
+    assert.equal(templateClipSeconds({ slots: [{ kind: "video", owner: "pixai", duration: 5.04 }] }), 5.04);
     assert.equal(templateClipSeconds(TSUBAKI), 0);
+    assert.equal(templateUsable({ ...DOOR, slots: [...DOOR.slots.slice(0, 2), { kind: "video", owner: "pixai", duration: null }] }), false,
+      "never guessed as 15 s");
+  });
+  test("the slider's top on a raw clip is the server's floor(30 - raw + 0.25), not the rounded one's", () => {
+    // 10.254 rounds to 10.25, whose top would be 20; PixAI's limit on the raw seconds gives 19.
+    const s = drawer();
+    applyTemplate(s, { ...DOOR, clipSeconds: 10.254 });
+    assert.equal(durationRange(s.model, inputSeconds(s)).hi, 19);
   });
 });
 
@@ -114,17 +124,31 @@ describe("applying a template, and Remove", () => {
     assert.deepEqual(p.audio_refs, []);
     assert.equal(p.prompt, DOOR.prompt, "the recipe's prompt, shown read-only");
     assert.ok(!("fill" in p.template));
-    assert.equal(p.ratio, "16:9", "aspectRatio is the owner's here");
-    assert.equal(p.audio, true, "audio is the owner's here");
+    assert.equal(p.ratio, "16:9", "no ratio in the recipe: the owner's");
+    assert.equal(p.audio, true, "no audio in the recipe: the owner's");
   });
-  test("a setting the template does not leave to the owner is hidden or locked", () => {
-    const s = drawer();
-    applyTemplate(s, { ...DOOR, userSettings: [] });
-    assert.equal(ratioOffered(s), false);
-    assert.equal(audioOffered(s), false);
+  test("the recipe's ratio and audio are where the form starts, and stay the owner's (C5 defaults)", () => {
+    const s = drawer({ ratio: "adaptive", audioGen: true });
+    applyTemplate(s, TSUBAKI);
+    assert.equal(s.ratio, "9:16", "the recipe's ratio");
+    assert.equal(s.audioGen, true, "audio 'none' is PixAI's SE Only: audio on");
+    assert.equal(s.audioLanguage, "none");
+    assert.equal(ratioOffered(s), true, "never hidden by a template");
+    assert.equal(audioOffered(s), true, "never locked by a template");
+    s.ratio = "1:1"; s.audioGen = true;
     const p = buildPayload(s, "");
-    assert.equal(p.ratio, undefined);
-    assert.equal(p.audio, false);
+    assert.equal(p.ratio, "1:1", "the owner changed it");
+    assert.equal(p.audio, true);
+    const t = drawer({ audioGen: false, audioLanguage: "english" });
+    applyTemplate(t, { ...TSUBAKI, defaults: { seconds: 5, ratio: null, audio: "japanese" } });
+    assert.equal(t.audioGen, true);
+    assert.equal(t.audioLanguage, "japanese", "a language = audio on in that language");
+    assert.equal(t.ratio, "16:9", "no ratio in the recipe: the owner's stays");
+    assert.deepEqual(templateDefaults({ defaultSeconds: 7 }), { seconds: 7, ratio: null, audio: null },
+      "the first 3.24 shape still reads");
+    applyTemplate(t, null);
+    assert.equal(t.audioGen, false, "Remove puts the owner's audio back");
+    assert.equal(t.audioLanguage, "english");
   });
   test("Remove (or the same card again) puts the drawer back: engine, mode, length, slots", () => {
     const s = drawer({ vidSlots: [REF("V1")] });
@@ -161,6 +185,91 @@ describe("applying a template, and Remove", () => {
   });
 });
 
+describe("the Loom's echo after a template pick, and Remove (review M2)", () => {
+  test("pick on V4.0 Lite -> the echo prefill -> Remove: back on V4.0 Lite with the owner's refs", () => {
+    const s = drawer({ mode: "r2v", slots: [null], imgSlots: [REF(1), REF(2)], vidSlots: [REF("V1")],
+      audSlot: { media_id: "A1", filename: "a" }, model: "v4.0.1", duration: 8, ratio: "adaptive" });
+    applyTemplate(s, DOOR);
+    assert.equal(s.model, "v4.2.1");
+    // The Loom's one echo prefill after mg-template-commit: the same shot, its template stated,
+    // the template's engine and length, and the shot's own (empty) banks.
+    applyPrefill(s, { same_shot: true, video_model: "v4.2.1", mode: "r2v", duration: 10, template: DOOR,
+      images: [], video_refs: [], audio_ref: null });
+    assert.equal(s.template && s.template.toolId, "open-the-door", "the echo keeps the template");
+    assert.equal(s.preTemplate && s.preTemplate.model, "v4.0.1", "and the drawer as it was before it");
+    removeTemplate(s);
+    assert.equal(s.template, null);
+    assert.equal(s.model, "v4.0.1");
+    assert.equal(s.mode, "r2v");
+    assert.equal(s.duration, 8);
+    assert.deepEqual(s.imgSlots.map((x) => x && x.media_id), ["1", "2"]);
+    assert.deepEqual(s.vidSlots.map((x) => x && x.media_id), ["V1"]);
+    assert.equal(s.audSlot && s.audSlot.media_id, "A1");
+    const p = buildPayload(s, "mine");
+    assert.equal(p.video_model, "v4.0.1");
+    assert.equal(p.template, undefined);
+    assert.deepEqual(p.video_refs, ["V1"]);
+  });
+  test("an echo naming ANOTHER template still replaces it", () => {
+    const s = drawer();
+    applyTemplate(s, DOOR);
+    applyPrefill(s, { same_shot: true, template: TSUBAKI, images: [REF(9)] });
+    assert.equal(s.template.toolId, "cozy-room");
+  });
+});
+
+describe("a shot whose template the drawer cannot apply (review H1)", () => {
+  test("held as missing: Go and the price blocked, nothing dropped silently", () => {
+    const s = drawer();
+    applyPrefill(s, { mode: "r2v", video_model: "v4.2.1", images: [REF(3)], template: null, template_missing: "open-the-door" });
+    assert.equal(templateBlocked(s), true);
+    assert.equal(s.templateMissing, "open-the-door");
+    assert.match(TEMPLATE_UNAVAILABLE, /isn't available right now — nothing will be sent/);
+    applyPrefill(s, { same_shot: true, duration: 9 });
+    assert.equal(templateBlocked(s), true, "the same shot's echo keeps it");
+    applyTemplate(s, DOOR);
+    assert.equal(templateBlocked(s), false, "the catalog's copy, once it lands, clears it");
+    assert.equal(s.template.toolId, "open-the-door");
+    applyPrefill(s, { mode: "r2v", template: null, template_missing: "open-the-door" });
+    applyPrefill(s, { mode: "i2v", video_model: "v4.0.1", images: [REF(5)], template: null });
+    assert.equal(templateBlocked(s), false, "another shot without a template clears it");
+  });
+});
+
+describe("the catalog read (gallery/src/gen/videoCatalog.js, review H1)", () => {
+  const answers = [];
+  let calls = 0, now = 1000;
+  const reply = (body) => ({ ok: true, status: 200, json: async () => body, headers: { get: () => null } });
+  const run = async (fn) => {
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = async () => { calls += 1; const a = answers.shift(); if (a instanceof Error) throw a; return reply(a); };
+    try { await fn(); } finally { globalThis.fetch = realFetch; }
+  };
+  test("a failed or template-less answer is read again after the backoff; a full one is kept", async () => {
+    await run(async () => {
+      calls = 0; now = 1000;
+      resetVideoCatalog(() => now);
+      answers.push(new Error("down"));
+      assert.equal(await fetchVideoCatalog(), null);
+      assert.equal(calls, 1);
+      assert.equal(await fetchVideoCatalog(), null, "inside the backoff: no new read");
+      assert.equal(calls, 1);
+      now += RETRY_MS;
+      answers.push({ models: [], templates: [] });
+      assert.deepEqual((await fetchVideoCatalog()).templates, []);
+      assert.equal(calls, 2, "after the backoff the failure is read again");
+      now += RETRY_MS;
+      answers.push({ models: [], templates: [DOOR] });
+      assert.equal((await fetchVideoCatalog()).templates.length, 1, "an empty template list is not kept for the page");
+      assert.equal(calls, 3);
+      now += 10 * RETRY_MS;
+      assert.equal((await fetchVideoCatalog()).templates.length, 1);
+      assert.equal(calls, 3, "an answer with templates is kept");
+      resetVideoCatalog();
+    });
+  });
+});
+
 describe("the Loom: a shot that holds a template (DESIGN_3.24 5.5)", () => {
   const project = { draft: false, acts: [], assets: [] };
   const card = (extra) => ({ id: "c1", mode: "I2V", duration: 40, prompt: "p", cast: [], refs: [],
@@ -193,6 +302,19 @@ describe("the Loom: a shot that holds a template (DESIGN_3.24 5.5)", () => {
     assert.equal(p.duration, 30, "the engine's range; the clip's seconds are the server's to count");
     const body = shotSendBody(p, { boardId: "b", cardId: "c1", submitId: "s" });
     assert.deepEqual(body.template, p.template);
+  });
+  test("a template shot sends Multi-reference and only its first picture (review L4)", () => {
+    const thumbs = { t1: "111", t2: "222", t3: "333" };
+    const proj = { draft: false, acts: [], assets: [] };
+    const c = card({ mode: "V2V", recipe: { recipe_id: "2088069539411259426", tool_id: "open-the-door", model: "v4.2.1" },
+      refs: [{ id: "r1", kind: "image", thumbId: "t1", tag: "@image1" }, { id: "r2", kind: "image", thumbId: "t2", tag: "@image2" },
+        { id: "r3", kind: "image", thumbId: "t3", tag: "@image3" }] });
+    const p = shotPayload({ c }, proj, (id) => thumbs[id] || "");
+    assert.equal(p.mode, "R2V");
+    assert.equal(p.images.length, 1);
+    const plain = shotPayload({ c: { ...c, recipe: null, mode: "R2V" } }, proj, (id) => thumbs[id] || "");
+    assert.equal(p.images[0], plain.images[0], "the shot's first picture");
+    assert.ok(plain.images.length > 1, "a plain shot keeps all of them");
   });
 });
 

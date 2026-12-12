@@ -58,7 +58,7 @@ it says why instead ("pick a model first", "checking the price…"), and if the 
 it stays dim and says **Couldn't check the price**. Your balance sits beside it.
 
 **Choosing a video model.** The Video tab lists every engine as a card: its tags, the shot
-modes it takes, its price **for the picture you picked** at 5, 10 and 15 seconds, and what your
+modes it takes, its price **for the picture you picked** at 5, 10 and 15 seconds (V4.2 and V4.2 Lite also at 30), and what your
 free card does ("Your free card covers this", "Never card-covered"). The prices fill in as
 PixAI answers; with no picture they read "pick a picture". **Use this** picks the engine.
 
@@ -606,7 +606,7 @@ so the preview shouts the cost, and the actual charge is read back from the serv
 into `videos/` and catalog as `is_video`.
 
 **Web:** the Generate drawer's **Video** tab — pick a source image, set model / duration
-(5/6/10/15s; 15 is V4.0-only, see below) / mode (Basic cheaper, Professional), optional
+(a **Length** slider; the range depends on the engine, see below) / mode (Basic cheaper, Professional), optional
 audio, optional end frame for first/last-frame interpolation, then submit (the cost +
 free-card check show first — for a video that check counts **tickets**, see
 [Free cards and videos](#free-cards-and-videos) below).
@@ -626,31 +626,43 @@ python -m moonglade --generate-video --task-id <id>
 These video engines are selectable (newest first), and they are **not interchangeable** —
 each has its own duration cap, free-card eligibility, and which of the Loom's four
 [Shot modes](The-Loom#shot-modes) (I2V / FLF / R2V / V2V) it actually supports. In the web
-drawer the length is picked on the model picker's own switch — **5, 10 or 15 seconds**; the
-drawer has no 6 s choice. A run that arrives at 6 s (a remixed 6 s clip, say) shows 6s as a lit
-chip beside the switch until you pick one of the three; any other length (an older Loom
-project, say) snaps to the nearest of 5, 6, 10 and 15. The CLI's `--duration` is a plain integer
-that snaps the same way, to the nearest length the chosen model takes.
+drawer the length is a **Length slider**, in whole seconds: **5 to 30 on V4.2 and V4.2 Lite,
+5 to 15 on the V4.0 pair and the Tsubaki pair, and 5 or 10 on V3.0 Lite**. A length that does
+not fit the engine you picked (a remixed clip, an older Loom project, or a clip too long for the
+reference videos you attached) is shortened to the nearest one that fits **before anything is
+priced or sent**, and the send's receipt says so. The command line does not do that: a
+`--duration` the engine does not take is refused, with the lengths it takes in the message, and
+nothing is created or charged.
 
-| Model (`--video-model`) | Max duration | Free card ever? | Shot modes available |
+On V4.2 the reference videos you attach count against the 30 seconds, and **a template's own
+clip counts too**: the longest clip you can make is 30 seconds minus the seconds of every
+reference video, counted from the real clip lengths (a quarter second of slack, as PixAI
+allows).
+
+| Model (`--video-model`) | Length | Free card ever? | Shot modes available |
 |---|---|---|---|
-| V4.0 Preview (`v4.0`) | 15s | Yes (V4.0 cards) | First Frame · First+Last · Multi-Reference |
-| V4.0 Lite Preview (`v4.0.1`, default) | 15s | Yes (V4.0 cards) | First Frame · First+Last · Multi-Reference |
-| Tsubaki Video (`tbkv1.0.1`) | 15s (5 / 10 / 15 only) | Not established — the cost badge checks each clip | First Frame · First+Last · Multi-Reference |
-| Tsubaki Video Flash (`tbkv1.0`) | 15s (5 / 10 / 15 only) | Not established — the cost badge checks each clip | First Frame · First+Last · Multi-Reference |
+| V4.2 (`v4.2`) | 5-30s (reference videos count, see above) | Not established — the cost badge checks each clip | First Frame · First+Last · Multi-Reference |
+| V4.2 Lite (`v4.2.1`) | 5-30s (reference videos count, see above) | Not established — the cost badge checks each clip | First Frame · First+Last · Multi-Reference |
+| V4.0 Preview (`v4.0`) | 5-15s | Yes (V4.0 cards) | First Frame · First+Last · Multi-Reference |
+| V4.0 Lite Preview (`v4.0.1`, default) | 5-15s | Yes (V4.0 cards) | First Frame · First+Last · Multi-Reference |
+| Tsubaki Video (`tbkv1.0.1`) | 5-15s | Not established — the cost badge checks each clip | First Frame · First+Last · Multi-Reference |
+| Tsubaki Video Flash (`tbkv1.0`) | 5-15s | Not established — the cost badge checks each clip | First Frame · First+Last · Multi-Reference |
 | V3.2 (`v3.2`) — retired by PixAI on 23 Nov 2026 at 03:00 UTC; not offered after that, and a recipe naming it uses V4.0 Lite Preview | 10s | Yes (V4.0 cards) | First Frame · First+Last |
-| V3.0 Lite (`v3.0.2`) | 10s | Yes (V4.0 cards) | First Frame · First+Last |
+| V3.0 Lite (`v3.0.2`) | 5 or 10s | Yes (V4.0 cards) | First Frame · First+Last |
 | V3.0 (High Consistency) (`v3.0`) | 10s | Yes (V4.0 cards) | First Frame · First+Last |
 | V3.0 Flash (`v3.0.1`) | 10s | **No — never covered** | First Frame only |
 | V2.7 (High Dynamics) (`v2.7`) | 10s | **No — never covered** | First Frame only |
 
 Notes:
-- **Multi-Reference (R2V) only works on the V4.0 pair and the Tsubaki pair.** First+Last (FLF)
+- **Multi-Reference (R2V) only works on the V4.2 pair, the V4.0 pair and the Tsubaki pair.** First+Last (FLF)
   also works on the three V3.0-generation models. V3.0 Flash and V2.7 only ever offer First Frame
   (I2V) — the drawer hides the mode buttons a model can't do rather than letting you
   submit a combination PixAI would reject.
-- **The Tsubaki engines are different in four ways.** They take **5, 10 or 15 seconds — no 6**
-  (a 6 s request goes out as 5); **no negative prompt and no
+- **V4.2 and V4.2 Lite** take **no negative prompt and no camera move** (as the Tsubaki engines
+  below), and can generate audio. A **private** send on an engine PixAI does not offer private
+  mode for is refused in the web app before anything is sent ("PixAI doesn't offer private mode
+  on this engine. Nothing was sent.").
+- **The Tsubaki engines are different in four ways.** They take **5 to 15 whole seconds**; **no negative prompt and no
   camera move** (both controls read disabled — anything you typed stays in the box but is not
   sent); **no video references** in Multi-Reference (images and audio only — video references
   you already picked are held, dimmed and not sent, never deleted); and a reference video can
@@ -658,24 +670,22 @@ Notes:
   3:2, 3:4, 4:3, 9:16, 16:9 or 21:9. In the drawer it is the ratio chip on the prompt bar (the
   phone shows the choices in Multi-Reference itself); on the CLI it is `--video-ratio`. A Remix
   of a Tsubaki Multi-Reference clip brings its ratio back with it. Multi-Reference jobs on these
-  engines have run on PixAI's own site, but Moonglade sends them a different way, and that has
-  not run yet; First Frame and First & Last follow PixAI's own site and price quotes. The first
-  real run of each mode from Moonglade is the proof it goes through.
+  engines have run on PixAI's own site; Moonglade now sends them the way the site does, on
+  PixAI's current routes. The first real run of each mode from Moonglade is the proof it goes
+  through.
 - **Free cards are V4.0-specific.** V3.0 Flash and V2.7 always cost real credits — the
   drawer's cost badge correctly reads "no card" for them; that's expected, not a bug.
 - **A longer clip costs more tickets.** A video card is a book of tickets and a clip uses
   one per 5 seconds (5s = 1, 10s = 2, 15s = 3), so "you have a V4.0 card" is not the whole
   question — see [Free cards and videos](#free-cards-and-videos).
-- **15s is exclusive to the V4.0 pair and the Tsubaki pair.** Every other model caps at 10s,
-  and the web drawer dims the 15s option once you pick a capped model (rather than letting
-  you choose it and fail at submit); the CLI snaps a `--duration 15` on a capped model down
-  to 10.
+- **Past 15 seconds is V4.2 only.** V3.0 Lite takes 5 or 10. Picking a different engine moves
+  the slider to a length that engine takes, and the receipt says so.
 
 ### Video tuning flags
 
 | Flag | Default | Meaning |
 |---|---|---|
-| `--duration` | `5` | clip length in seconds: 5, 6, 10 or 15, snapped to what the chosen model takes (see above) |
+| `--duration` | `5` | clip length in whole seconds, as the chosen model takes it (see above); a length it does not take is refused, never changed |
 | `--video-model` | `v4.0.1` | which engine — the codes in the table above. Overrides `--model` for the clip |
 | `--video-mode` | `professional` | `basic` is the cheaper tier |
 | `--tail <media_id>` | — | last-frame image → first/last-frame (FLF) interpolation between `--image` and this |
@@ -846,7 +856,7 @@ python -m moonglade --reference-video --ref-image <id1> --ref-image <id2> \
 | `--ref-image` / `--ref-video` | a reference (media_id **or** a local file, uploaded for you), **repeatable** — `@image1`, `@image2`, … |
 | `--ref-audio` | a reference — **media_id only**, *not* a local file, **repeatable**. PixAI's uploader takes images and videos only, so there's nothing to upload a bare audio file as. To use audio from your own machine, put it into a video (even just a still image with the audio track) and pass that with `--ref-video`. |
 | `--prompt` | cite refs by `@imageN` / `@videoN` / `@audioN` |
-| `--duration` / `--video-mode` / `--audio` | as with `--generate-video` (15s uses 3 V4.0 tickets — see [Free cards and videos](#free-cards-and-videos)) |
+| `--duration` / `--video-mode` / `--audio` | as with `--generate-video`; on V4.2 the references' seconds plus the output seconds may not pass 30 (15s uses 3 V4.0 tickets — see [Free cards and videos](#free-cards-and-videos)) |
 | `--video-ratio` | Tsubaki engines only (`--video-model tbkv1.0.1` / `tbkv1.0`): the output aspect ratio — `adaptive`, `1:1`, `2:3`, `3:2`, `3:4`, `4:3`, `9:16`, `16:9` or `21:9`. Left out (or `adaptive`), PixAI works it out from the references |
 | `--confirm` | **required** to submit |
 
@@ -1041,7 +1051,7 @@ the button comes back — the app will tell you it doesn't know rather than leav
   can't be an edit source, a video frame, a reference or base picture (the Upscale road included)
   or go through an AI tool; both are refused with a sentence before anything is uploaded or sent,
   the same rule PixAI's own site applies. A GIF can still be read for a prompt.
-- **Video** — first-frame / first+last / multi-reference shots; pick reference images straight
+- **Video** — first-frame / first+last / multi-reference shots, or a **video template** (below); pick reference images straight
   from your own gallery (badged `@image1…`, removable, hover to preview); typing `@image1` in
   the prompt turns into a chip; model + duration + audio, and a **Video prompt helper**
   switch (off by default — on, PixAI expands your motion prompt the way the image helper
@@ -1049,6 +1059,13 @@ the button comes back — the app will tell you it doesn't know rather than leav
   H cards"** when a card covers it — and when it doesn't (a longer clip than your tickets
   cover), it says no card is used and shows the full price, which Generate then spends if you
   click. See [Free cards and videos](#free-cards-and-videos).
+  **Video templates.** The Video drawer has a shelf of PixAI's video templates, each with its
+  cover picture and name. Pick one, add your picture and send: the template supplies its prompt,
+  its length and, where it has one, PixAI's own clip, and the price shown is for exactly what is
+  sent. A template is a Multi-Reference send, so on V4.2 its clip counts against the 30 seconds,
+  and you can't attach reference videos or audio of your own beside one. A template that PixAI
+  has not described fully enough to send is left off the shelf. The Loom's Video tab has the
+  same shelf.
   Multi-Reference keeps its picks in their own bank, and First Frame / First & Last have
   nowhere to display them — so leaving Multi-Reference empties those slots on screen. It used
   to happen wordlessly, and worst of all when you hadn't asked for it: Multi-Reference only

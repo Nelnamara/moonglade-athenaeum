@@ -283,13 +283,13 @@ export const defaultQuality = (model) => (BASIC_FIRST.indexOf(model) >= 0 ? "bas
 export const savedQuality = (v) => (v && typeof v === "object" && !Array.isArray(v) && QUALITIES.indexOf(v.quality) >= 0 ? v.quality : "");
 export const openingQuality = (saved, model) => (QUALITIES.indexOf(saved) >= 0 ? saved : defaultQuality(model));
 export const ratioLabel = (r) => (r === "adaptive" || !r ? "Auto" : r);
-// Offered only where the server can send it: a ratio engine in Multi-Reference.
-// A template that does not leave the ratio to the owner hides it (C5 userSettings).
+// Offered only where the server can send it: a ratio engine in Multi-Reference. A template
+// never hides it: its recipe only sets the starting value (C5 `defaults`), as PixAI's form does.
 export function ratioOffered(s) {
-  return !!(s && s.mode === "r2v" && RATIO_MODELS[s.model] && (!s.template || templateLetsSet(s.template, "aspectRatio")));
+  return !!(s && s.mode === "r2v" && RATIO_MODELS[s.model]);
 }
-// The audio switch is the owner's unless a template locks it (C5 userSettings).
-export function audioOffered(s) { return !(s && s.template) || templateLetsSet(s.template, "audio"); }
+// The audio switch is always the owner's: a template only sets where it starts (C5 `defaults`).
+export function audioOffered() { return true; }
 // What the payload carries: the pick, when it is offered, this engine has it and it is not
 // Auto; else "" (key absent).
 export function ratioForPayload(s) {
@@ -435,7 +435,9 @@ export function templateUsable(t, now) {
   if (!t || !t.toolId || !t.recipeId || !t.engine) return false;
   if (!pickerModels(now).some((m) => m.value === t.engine)) return false;
   const slots = Array.isArray(t.slots) ? t.slots : [];
-  return slots.every((sl) => !!templateSlotRole(sl));
+  // A clip of unknown length is refused, never guessed (DESIGN_3.24 3.2): the server leaves such
+  // a template out, and so does the shelf.
+  return slots.every((sl) => !!templateSlotRole(sl) && (templateSlotRole(sl) !== "clip" || Number(sl.duration) > 0));
 }
 // "open-the-door" -> "Open the door" (the board's labels until PixAI's English names are read).
 export function templateWords(toolId) {
@@ -454,18 +456,27 @@ export function templateSlots(t) {
 }
 export function templatePictureCount(t) { return templateSlots(t).filter((x) => x.role === "picture").length; }
 export function templateHasPixaiPrompt(t) { return templateSlots(t).some((x) => x.role === "prompt"); }
-// The seconds of the clips PixAI's recipe adds, each 15 when it names none -- as PixAI's own
-// pricing counts them (recipePricingContribution, DESIGN_3.24 5.3).
+// The seconds of the clips PixAI's recipe adds: the catalog's clipSeconds (the raw sum, unrounded,
+// so the slider's top is the server's floor(30 - raw + 0.25)), else the clips' own lengths. A clip
+// without one makes the template unusable (templateUsable), so it never reaches here.
 export function templateClipSeconds(t) {
   if (t && t.clipSeconds != null && isFinite(Number(t.clipSeconds))) return Math.max(0, Number(t.clipSeconds));
-  return templateSlots(t).filter((x) => x.role === "clip").reduce((n, x) => n + (x.duration != null ? x.duration : 15), 0);
+  return templateSlots(t).filter((x) => x.role === "clip").reduce((n, x) => n + (x.duration != null ? x.duration : 0), 0);
 }
-// The owner's settings a template leaves live (C5 userSettings: "aspectRatio", "audio"); the
-// others are hidden or locked while it is on. No list = both live.
-export function templateLetsSet(t, kind) {
-  if (!t) return true;
-  return Array.isArray(t.userSettings) ? t.userSettings.indexOf(kind) >= 0 : true;
+// The form's starting values a recipe names (C5 `defaults`: seconds, ratio, audio), each null
+// when it names none. The first 3.24 catalog shape carried only defaultSeconds.
+export function templateDefaults(t) {
+  const d = (t && t.defaults && typeof t.defaults === "object") ? t.defaults : {};
+  const secs = d.seconds != null ? d.seconds : (t ? t.defaultSeconds : null);
+  return { seconds: secs != null && isFinite(Number(secs)) ? Number(secs) : null,
+    ratio: typeof d.ratio === "string" && d.ratio ? d.ratio : null,
+    audio: typeof d.audio === "string" && d.audio ? d.audio.toLowerCase() : null };
 }
+// The words the drawer shows (and the badge's idle note) while a shot names a template this
+// drawer cannot apply: the catalog has not loaded, failed, or no longer lists it. Go and the
+// price are blocked -- a template shot is never sent as a plain reference video.
+export const TEMPLATE_UNAVAILABLE = "This shot's template isn't available right now — nothing will be sent";
+export function templateBlocked(s) { return !!(s && s.templateMissing); }
 // What a send carries for the template (contract C3/C5): its two ids, never the fill values --
 // the server fills the body from its own catalog.
 export function templatePayload(t) { return { recipe_id: String(t.recipeId), tool_id: String(t.toolId) }; }
@@ -495,8 +506,26 @@ export function applyTemplate(s, t, now) {
   if (s.template && s.template.toolId === t.toolId) return removeTemplate(s, now);
   if (!s.template) {
     s.preTemplate = { model: s.model, mode: s.mode, duration: s.duration, slots: (s.slots || []).slice(),
-      imgSlots: (s.imgSlots || []).slice(), vidSlots: (s.vidSlots || []).slice(), audSlot: s.audSlot || null };
+      imgSlots: (s.imgSlots || []).slice(), vidSlots: (s.vidSlots || []).slice(), audSlot: s.audSlot || null,
+      ratio: s.ratio, audioGen: s.audioGen, audioLanguage: s.audioLanguage };
   }
+  s.templateMissing = "";
+  holdTemplate(s, t);
+  s.modeNote = "";
+  // The form starts where the recipe says (C5 `defaults`), as PixAI's own form pre-fills it, and
+  // every one of these stays the owner's to change: the length (gating clamps it into the
+  // template's range -- V4.2: 30 - the clip's seconds), the ratio, and the audio language: any
+  // value turns audio on in that language, and "none" is PixAI's "SE Only" (sound effects, no
+  // speech) -- its label in PixAI's own strings; audio OFF is a separate switch no recipe sets.
+  const d = templateDefaults(t);
+  if (d.seconds != null) s.duration = Math.round(d.seconds);
+  if (d.ratio && VIDEO_RATIOS.indexOf(d.ratio) >= 0) s.ratio = d.ratio;
+  if (d.audio && AUDIO_LANGS.some(([v]) => v === d.audio)) { s.audioGen = true; s.audioLanguage = d.audio; }
+  applyModelGating(s, false, now);
+}
+// What a template holds while it is on: its engine, Multi-reference, the owner's first picture in
+// "Your picture" (and empty boxes for any more it takes), none of his video or audio references.
+function holdTemplate(s, t) {
   const first = (primaryBank(s) || []).find((x) => x && x.media_id) || null;
   s.template = t;
   s.model = t.engine;
@@ -505,11 +534,6 @@ export function applyTemplate(s, t, now) {
   s.imgSlots = [first].concat(Array(n - 1).fill(null));
   s.vidSlots = [null];
   s.audSlot = null;
-  s.modeNote = "";
-  // The slider starts at the template's own length (C5 defaultSeconds); gating clamps it into
-  // the template's range (V4.2: 30 - the clip's seconds).
-  if (t.defaultSeconds != null && isFinite(Number(t.defaultSeconds))) s.duration = Math.round(Number(t.defaultSeconds));
-  applyModelGating(s, false, now);
 }
 export function removeTemplate(s, now) {
   const was = s.preTemplate;
@@ -519,6 +543,9 @@ export function removeTemplate(s, now) {
     s.model = was.model; s.mode = was.mode; s.slots = was.slots; s.imgSlots = was.imgSlots;
     if (was.duration != null) s.duration = was.duration;
     s.vidSlots = was.vidSlots; s.audSlot = was.audSlot;
+    if (was.ratio !== undefined) s.ratio = was.ratio;
+    if (was.audioGen !== undefined) s.audioGen = was.audioGen;
+    if (was.audioLanguage !== undefined) s.audioLanguage = was.audioLanguage;
   }
   s.modeNote = "";
   applyModelGating(s, false, now);
@@ -606,7 +633,18 @@ export function applyPrefill(s, o) {
   // A template belongs to its shot: a new shot drops it (its prefill sets the engine, the mode
   // and the banks itself), the same shot keeps it, and a prefill that names one (or null)
   // decides. Dropped without putting the pre-template drawer back -- this prefill is the drawer.
-  if (o.template !== undefined || !o.same_shot) { s.template = null; s.preTemplate = null; }
+  // The one exception is the echo of the drawer's own pick (the same shot, naming the template
+  // already on): it keeps the template AND the drawer as it was before it, so Remove still puts
+  // the owner's engine and references back (the echo's banks are the shot's, not his).
+  const keepTpl = !!(o.same_shot && o.template && s.template && o.template.toolId === s.template.toolId);
+  const keptPre = keepTpl ? s.preTemplate : null;
+  if (!keepTpl && (o.template !== undefined || !o.same_shot)) { s.template = null; s.preTemplate = null; }
+  // A shot naming a template the drawer could not apply (`template_missing`, its tool id): held
+  // as such, so Go and the price stay blocked until the catalog lists it -- never sent as a plain
+  // reference video. A prefill that names a template (or none) decides; the same shot's echo
+  // without a word on it keeps what was there.
+  if (o.template_missing) s.templateMissing = String(o.template_missing);
+  else if (o.template !== undefined || !o.same_shot) s.templateMissing = "";
   const note = s.modeNote || "";
   const keptNote = (o.same_shot && note.indexOf(NO_VIDEO_REFS_NOTE) < 0) ? note : "";
   s.modeNote = "";
@@ -649,7 +687,8 @@ export function applyPrefill(s, o) {
   // never filled from the r2v bank (the M27 rule): the gated drawer asks for a frame instead.
   if (imgList && s.mode === "r2v") s.slots = [null];
   if (keptNote) s.modeNote = keptNote;   // before the gate: a note it raises about these banks wins
-  if (o.template && o.template.toolId && o.template.engine) applyTemplate(s, o.template, o.now);
+  if (keepTpl) { holdTemplate(s, o.template.engine ? o.template : s.template); s.preTemplate = keptPre; }
+  else if (o.template && o.template.toolId && o.template.engine) applyTemplate(s, o.template, o.now);
   applyModelGating(s);   // gate LAST, after refs/mode settle
   return { setPrompt: (o.prompt != null) ? o.prompt : null };
 }
@@ -678,8 +717,8 @@ export function buildPayload(s, promptText) {
     negative: modelTakes(s.model, "negative") ? (s.negative || "").trim() : "",
     images, video_refs, audio_refs,
     duration: +s.duration,
-    // Off while a template locks the audio setting (the switch is disabled there).
-    audio: audioOffered(s) ? s.audioGen : false,
+    // Always the owner's switch; a template only sets where it starts (C5 `defaults`).
+    audio: s.audioGen,
     video_model: s.model,
     camera_movement: (s.mode !== "r2v" ? (modelTakes(s.model, "camera") ? s.camera : "unset") : ""),
     quality: s.quality,

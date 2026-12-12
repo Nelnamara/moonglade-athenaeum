@@ -885,6 +885,12 @@ def run_reference_video(args):
         # refused, never snapped (DESIGN_3.24 3.2), before any network call.
         _gen_params._check_video_ref_caps(vmodel, vids, imgs, auds)
         duration = _gen_params.check_video_duration(vmodel, getattr(args, "duration", 5) or 5)
+        # Private mode where PixAI's config says the engine has none: the web road's rule
+        # (gen_road._engine_takes_private), refused here before any upload.
+        if is_private and not _gen_road._engine_takes_private(vmodel):
+            from moonglade.backup import LocalRefusal
+            raise LocalRefusal("PixAI doesn't offer private mode on {} -- pass --video-channel "
+                               "normal. Nothing was sent.".format(vmodel))
     else:
         duration = 5
 
@@ -901,6 +907,10 @@ def run_reference_video(args):
             _lookup[0] = _gen_params.make_video_duration_lookup(out)
         return _lookup[0](src)
     in_durs, in_unknown = _gen_params.input_video_durations(vids, _vid_len) if not override else ([], False)
+    if not existing_task and not override:
+        # V4.2's reference + output total, from the sources' lengths, BEFORE _resolve_refs
+        # uploads any local file (the builder checks it again on the upload ids).
+        _gen_params.check_video_total(vmodel, duration, in_durs, vids)
 
     def _build(img_ids, vid_ids, aud_ids):
         # Duration: default 5 (matches the argparse flag + the i2v sibling -- was 15 here,

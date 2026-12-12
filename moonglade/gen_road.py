@@ -1249,52 +1249,52 @@ def _template_clip_durations(tpl):
 
 
 def _apply_template_fill(params, tpl, owner_images):
-    """Apply a template's `fill` into P["referenceVideo"] (contract C5), in place: each entry a
-    path /referenceVideo/<key> or /referenceVideo/<list key>/<index> naming a key of the flat
-    body, and the owner's picture at `imageIndex` of referenceImageMediaIds. Anything else
-    (another root, an unknown key, an index that would leave a gap) is a LocalRefusal."""
+    """Apply a template's `fill` into P["referenceVideo"] (contract C5), in place. Each path is
+    tied to its kind: the prompt only at /referenceVideo/prompt, a clip only at
+    /referenceVideo/referenceVideoMediaIds/N with its length at inputVideoDurations/N (the SAME
+    N, both present, no gap), and the owner's picture only at referenceImageMediaIds/0
+    (`imageIndex` 0). The duration, ratio and audio are never filled (they are the form's
+    starting values, `defaults`). Any other path, a duplicate, a clip without its length or a
+    length without its clip is a LocalRefusal: nothing is priced or sent."""
     from moonglade.backup import LocalRefusal
     bad = LocalRefusal("This template can't be applied as PixAI describes it. Nothing was sent.")
     rv = params.get("referenceVideo")
     if not isinstance(rv, dict):
         raise bad
-    flat = _gen_params.WIRE_SCHEMA["refvideo"]
-    rv["referenceImageMediaIds"] = []          # the owner's picture goes at imageIndex below
-
-    def _put(key, idx, value):
-        if key not in flat or key in _gen_params.REFVIDEO_TOP_KEYS:
-            raise bad
-        if idx is None:
-            if isinstance(flat[key], list):
-                raise bad
-            rv[key] = value
-            return
-        if not isinstance(flat[key], list):
-            raise bad
-        lst = list(rv.get(key) or [])
-        if idx < len(lst):
-            lst[idx] = value
-        elif idx == len(lst):
-            lst.append(value)
-        else:
-            raise bad
-        rv[key] = lst
-
+    prompt, vids, durs = None, {}, {}
     for f in tpl.get("fill") or []:
-        path = str((f or {}).get("path") or "") if isinstance(f, dict) else ""
-        if not path.startswith("/referenceVideo/"):
+        if not isinstance(f, dict):
             raise bad
-        parts = path[len("/referenceVideo/"):].split("/")
-        if len(parts) == 1 and parts[0]:
-            _put(parts[0], None, f.get("value"))
-        elif len(parts) == 2 and parts[1].isdigit():
-            _put(parts[0], int(parts[1]), f.get("value"))
+        path, value = str(f.get("path") or ""), f.get("value")
+        mv = re.match(r"^/referenceVideo/referenceVideoMediaIds/(0|[1-9][0-9]?)$", path)
+        md = re.match(r"^/referenceVideo/inputVideoDurations/(0|[1-9][0-9]?)$", path)
+        if path == "/referenceVideo/prompt":
+            if prompt is not None or not isinstance(value, str) or not value:
+                raise bad
+            prompt = value
+        elif mv:
+            n = int(mv.group(1))
+            if n in vids or not str(value or "").isdigit():
+                raise bad
+            vids[n] = str(value)
+        elif md:
+            n = int(md.group(1))
+            if n in durs or isinstance(value, bool) or not isinstance(value, (int, float)) \
+                    or not value > 0:
+                raise bad
+            durs[n] = float(value)
         else:
             raise bad
-    idx = tpl.get("imageIndex")
-    if not isinstance(idx, int) or isinstance(idx, bool) or idx < 0 or len(owner_images) != 1:
+    if set(vids) != set(durs) or sorted(vids) != list(range(len(vids))):
         raise bad
-    _put("referenceImageMediaIds", idx, str(owner_images[0]))
+    idx = tpl.get("imageIndex")
+    if idx != 0 or isinstance(idx, bool) or len(owner_images) != 1:
+        raise bad
+    if prompt is not None:
+        rv["prompt"] = prompt
+    rv["referenceVideoMediaIds"] = [vids[n] for n in range(len(vids))]
+    rv["inputVideoDurations"] = [durs[n] for n in range(len(durs))]
+    rv["referenceImageMediaIds"] = [str(owner_images[0])]
     return params
 
 
@@ -1462,6 +1462,22 @@ def build_request(payload, *, mode=None, user=None, is_member=None, resolve=None
         # review N6). Asked for anywhere else it is dropped with a receipt; the drawer never
         # asks there. "adaptive" is PixAI's default and is never sent, so it needs no receipt.
         ratio = str(p.get("ratio") or "").strip()
+        # A template's recipe may name the form's starting ratio and audio (`defaults`, C5):
+        # used only when the payload leaves the field out -- the owner's own choice wins, and
+        # it is validated per engine below exactly as his would be.
+        tpl_defaults = ((tpl or {}).get("defaults") or {}) if tpl is not None else {}
+        if tpl is not None and "ratio" not in p and isinstance(tpl_defaults.get("ratio"), str):
+            ratio = tpl_defaults["ratio"].strip()
+        gen_audio = bool(p.get("generate_audio") or p.get("audio"))
+        audio_lang = (p.get("audio_language") or "english")
+        tpl_audio = tpl_defaults.get("audio") if isinstance(tpl_defaults.get("audio"), str) else None
+        # The recipe's slot is the audio LANGUAGE: "none" is PixAI's "SE Only" (sound effects, no
+        # speech, audio on); audio off is a separate switch no recipe sets.
+        if tpl_audio in _gen_params.VIDEO_AUDIO_LANGS:
+            if "audio" not in p and "generate_audio" not in p:
+                gen_audio = True
+            if "audio_language" not in p:
+                audio_lang = tpl_audio
         takes = _gen_params.VIDEO_MODEL_RATIOS.get(vmodel) or ()
         if ratio and ratio != "adaptive":
             if i2v_road or not takes:
@@ -1491,11 +1507,11 @@ def build_request(payload, *, mode=None, user=None, is_member=None, resolve=None
             shot, (p.get("prompt") or "").strip(), image_ids=imgs,
             video_ids=vids, audio_ids=auds,
             duration=used_dur,
-            generate_audio=bool(p.get("generate_audio") or p.get("audio")),
+            generate_audio=gen_audio,
             model=vmodel,
             camera_movement=camera,
             quality=(p.get("quality") or "professional"),
-            audio_language=(p.get("audio_language") or "english"),
+            audio_language=audio_lang,
             negative=negative,
             is_private=bool(p.get("is_private")),
             use_prompt_helper=bool(p.get("prompt_helper")),

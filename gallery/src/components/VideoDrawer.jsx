@@ -12,7 +12,7 @@ import {
   DEFAULT_MODEL, SHOT_LABEL, bankView,
   clampDuration, durationRange, rangeText, inputSeconds, modelTakes, refCap,
   catalogOrder, catalogTemplates, templateSlots, templateHasPixaiPrompt, templatePictureCount,
-  audioOffered, ratiosFor,
+  audioOffered, ratiosFor, TEMPLATE_UNAVAILABLE, templateBlocked,
   VIDEO_PREFS_KEY, savedQuality, openingQuality,
   applyTemplate as applyTemplateState,
   friendlyGenErr, refItem, primaryBank, setPrimaryBank, buildPayload, hasAnyRef,
@@ -211,6 +211,7 @@ const VideoDrawer = forwardRef(function VideoDrawer(props, ref) {
     // drawer as it was before it, which Remove puts back.
     template: null,
     preTemplate: null,
+    templateMissing: "",   // the tool id of a shot's template this drawer cannot apply (blocks Go)
     negative: "",
     modeNote: "",
     rendering: false,
@@ -229,28 +230,29 @@ const VideoDrawer = forwardRef(function VideoDrawer(props, ref) {
   // templates. Read once per page (gen/videoCatalog.js); until it lands, or when it fails, the
   // picker shows its built-in order and the shelf is not drawn.
   const catRef = useRef(null);
-  // A prefill that named a template before the catalog answered (the Loom's first prefill of a
-  // template shot comes as the drawer mounts): its tool id, applied when the catalog lands.
-  const pendingTpl = useRef("");
-  useEffect(() => {
-    let live = true;
-    fetchVideoCatalog().then((c) => {
-      if (!live || !c) return;
-      catRef.current = c;
-      const want = pendingTpl.current;
-      pendingTpl.current = "";
-      const t = want ? catalogTemplates(c).find((x) => x.toolId === want) : null;
-      if (t && !(st.current.template && st.current.template.toolId === want)) {
-        applyTemplateState(st.current, t);
-        followQuality();
-        syncPlaceholder();
-        rerender(); reprice();
-        return;
-      }
-      rerender();
-    });
-    return () => { live = false; };
-  }, []);   // eslint-disable-line react-hooks/exhaustive-deps
+  // A shot that names a template the drawer could not apply (the catalog not loaded yet, failed,
+  // or not listing it) is held as `templateMissing` (videoDrawerCore.applyPrefill): Go and the
+  // price are blocked with TEMPLATE_UNAVAILABLE, never sent as a plain reference video. Each
+  // catalog answer that lists it applies it; a prefill naming it asks the catalog again
+  // (gen/videoCatalog.js re-reads a failed or template-less answer after a short backoff).
+  const live = useRef(true);
+  useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
+  const landCatalog = (c) => {
+    if (!live.current || !c) return;
+    catRef.current = c;
+    const want = st.current.templateMissing;
+    const t = want ? catalogTemplates(c).find((x) => x.toolId === want) : null;
+    if (t) {
+      applyTemplateState(st.current, t);
+      followQuality();
+      syncPlaceholder();
+      rerender(); reprice();
+      return;
+    }
+    rerender();
+  };
+  const askCatalog = () => { fetchVideoCatalog().then(landCatalog); };
+  useEffect(() => { askCatalog(); }, []);   // eslint-disable-line react-hooks/exhaustive-deps
   // QUALITY (DESIGN_3.24 3.3): the owner's saved choice (one, kept across engines), else the
   // engine's default (videoDrawerCore.openingQuality). The choice is kept in the account's prefs
   // store under VIDEO_PREFS_KEY -- the store the Generate dock keeps its settings in. A prefill
@@ -522,6 +524,7 @@ const VideoDrawer = forwardRef(function VideoDrawer(props, ref) {
   // mg-template-commit tells a host (the Loom: a shot holds its template, DESIGN_3.24 5.5) the
   // recipe on the shot, or null -- from a user action only, like every *-commit.
   const pickTemplate = (t) => {
+    const audioWas = { gen: st.current.audioGen, lang: st.current.audioLanguage };
     applyTemplateState(st.current, t);
     followQuality();
     syncPlaceholder();
@@ -529,8 +532,21 @@ const VideoDrawer = forwardRef(function VideoDrawer(props, ref) {
     const on = st.current.template;
     emit("mg-template-commit", { recipe: on ? { recipe_id: String(on.recipeId), tool_id: String(on.toolId), name: String(on.name || ""), model: on.engine } : null,
       model: st.current.model, duration: st.current.duration });
+    // The recipe's audio start (C5 `defaults`), or Remove putting the owner's back, is a change
+    // the host's shot must hold too, or its echo prefill would undo it.
+    if (st.current.audioGen !== audioWas.gen || st.current.audioLanguage !== audioWas.lang) {
+      emit("mg-audio-commit", { audioGen: st.current.audioGen, audioLanguage: st.current.audioLanguage });
+    }
   };
   const removeTemplate = () => { if (st.current.template) pickTemplate(st.current.template); };
+  // A shot's template the drawer cannot apply: Remove takes it off the shot (the host hears
+  // recipe null), so the shot can be sent as the plain reference video it then is.
+  const dropMissingTemplate = () => {
+    if (!st.current.templateMissing) return;
+    st.current.templateMissing = "";
+    rerender(); reprice();
+    emit("mg-template-commit", { recipe: null, model: st.current.model, duration: st.current.duration });
+  };
   // Left / Right move between the shelf's cards, scrolling the shelf only (never the page).
   const onShelfKey = (e) => {
     if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
@@ -583,6 +599,8 @@ const VideoDrawer = forwardRef(function VideoDrawer(props, ref) {
     const p = payload();
     // Mode-dependent idle label is delivered through clear()'s one-shot hint override (the badge
     // has no setHint -- the idle state shows note||hint, and clear(h) sets that h).
+    // A shot whose template this drawer cannot apply prices nothing (Go is blocked too).
+    if (templateBlocked(st.current)) return { payload: p, idle: TEMPLATE_UNAVAILABLE + "." };
     if (!hasAnyRef(p)) {
       return { payload: p, idle: st.current.template ? "Add your picture to see the cost."
         : (st.current.mode === "r2v")
@@ -618,6 +636,10 @@ const VideoDrawer = forwardRef(function VideoDrawer(props, ref) {
 
   const doGenerate = async () => {
     const s = st.current, p = payload();
+    if (templateBlocked(s)) {
+      pushLine({ kind: "error", text: TEMPLATE_UNAVAILABLE + "." });
+      return;
+    }
     if (!hasAnyRef(p)) {
       pushLine({ kind: "error", text: (s.template ? "Add your picture first." : s.mode === "r2v" ? "Pick at least one reference first." : "Pick a source image first.") });
       return;
@@ -802,12 +824,14 @@ const VideoDrawer = forwardRef(function VideoDrawer(props, ref) {
   };
   const prefill = (o) => {
     // A prefill that names a template ({tool_id} or {toolId}, as a Loom shot records it) applies
-    // the catalog's own copy; one the catalog does not list (or not loaded yet) is dropped.
+    // the catalog's own copy. One the catalog does not list (or has not loaded) is NEVER dropped:
+    // it is held as missing, which blocks Go and the price, and the catalog is asked again.
+    let missing = "";
     if (o && o.template !== undefined) {
       const want = o.template && String(o.template.toolId || o.template.tool_id || "");
       const t = want ? catalogTemplates(catRef.current).find((x) => x.toolId === want) : null;
-      pendingTpl.current = want && !catRef.current ? want : "";
-      o = { ...o, template: t || null };
+      missing = want && !t ? want : "";
+      o = { ...o, template: t || null, ...(missing ? { template_missing: missing } : {}) };
     }
     const r = applyPrefillState(st.current, o);
     qPinned.current = !!(o && o.quality != null);
@@ -815,6 +839,7 @@ const VideoDrawer = forwardRef(function VideoDrawer(props, ref) {
     syncPlaceholder();
     if (r.setPrompt != null) promptSet(r.setPrompt);
     rerender(); reprice();
+    if (missing) askCatalog();
   };
   const flushPromptEdit = () => {
     clearTimeout(chipTimer.current);
@@ -884,13 +909,13 @@ const VideoDrawer = forwardRef(function VideoDrawer(props, ref) {
   // Go is DISABLED (not awaited) until the probe's settled verdict is for the payload this form
   // would submit right now -- an await here would add PixAI RTTs after the click and land after
   // the rendering latch, a double-submit window.
-  const canGo = !s.hostBusy && !s.rendering && probe.canSubmit;
+  const canGo = !s.hostBusy && !s.rendering && probe.canSubmit && !templateBlocked(s);
   // v4.0 full is ~2.5x Lite (14k/s -> 210k for a 15s clip). The badge shows `warn` only in the
   // `paid` state -- which is only ever reached by a price settled for THIS model -- so deriving
   // it from the form is exactly as truthful as writing it at fire time was, with no second state
   // to keep in step. The red (not amber) colour is re-asserted by gen-drawer.css's own override.
   const warn = s.model === "v4.0" ? "V4.0 full — ~2.5× Lite" : "";
-  // A template that does not leave audio to the owner locks the switch (C5 userSettings).
+  // The audio switch is always the owner's (a template only sets where it starts).
   const audioOn = audioOffered(s);
   // The slider's range on the engine in use (a V4.2 total counts the reference video seconds).
   const lenRange = durationRange(s.model, inputSeconds(s));
@@ -1116,7 +1141,7 @@ const VideoDrawer = forwardRef(function VideoDrawer(props, ref) {
       quote={quote} idle={goIdle}
       disabled={!canGo} busy={!!s.rendering} busyLabel="Rendering…"
       title={s.rendering ? "Rendering…" : canGo ? "Submit — this spends credits or a card"
-        : "Waiting for the cost to settle for these settings"}
+        : templateBlocked(s) ? TEMPLATE_UNAVAILABLE : "Waiting for the cost to settle for these settings"}
       label={inDock ? "✦ Generate video" : "Generate video"} onPress={doGenerate} />
   );
   // The composer's top row on the Video tab (DC 1557-1562: pip · summary): the engine as the
@@ -1232,6 +1257,10 @@ const VideoDrawer = forwardRef(function VideoDrawer(props, ref) {
             Template <b>{tpl.name}</b> · {tpl.engineLabel || (chosenModel ? chosenModel.label : s.model)}
             <span className="mgd-lockline">Model set by the template</span>
             <button type="button" className="mgd-x" onClick={removeTemplate}>Remove</button>
+          </div>
+        ) : templateBlocked(s) ? (
+          <div className="mgd-applied" role="status">{TEMPLATE_UNAVAILABLE}.
+            <button type="button" className="mgd-x" onClick={dropMissingTemplate}>Remove</button>
           </div>
         ) : null}
 
