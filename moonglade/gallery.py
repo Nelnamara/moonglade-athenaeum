@@ -213,10 +213,16 @@ def server_notice(local=False):
     """The notice every open tab shows once per server start (the /api/jobs poll carries it;
     gallery/src/notify/serverNotice.js shows the corner toast), or None. Read only.
 
-    Today it is the one about things outside the app that still name its old files, and only
-    for a tab on this machine (`local`): the fix rewrites this machine's tasks, configs and
-    shortcuts, and its route is LOCALHOST. `fix` names the toast's button; the poll adds the
+    Two today: a network library's catalog that changes are not reaching (catalog_work), for
+    every tab; and things outside the app that still name its old files, only for a tab on this
+    machine (`local`): the fix rewrites this machine's tasks, configs and shortcuts, and its route is LOCALHOST. `fix` names the toast's button; the poll adds the
     session's CSRF token to it."""
+    # First, and for every tab: the owner's changes are not reaching the library.
+    from moonglade import catalog_work
+    said = catalog_work.notice()
+    if said:
+        return {"key": _SERVER_START + ":" + said[0] + str(len(said[1])),
+                "title": said[0], "msg": said[1]}
     items = _OUTSIDE.get("items")
     if not local or not items:
         return None
@@ -519,6 +525,37 @@ def create_app(out_dir: Path):
 # The line the server prints (to serve.log, under the launcher) before a move's stop sentence:
 # the launcher shows the last such line when its server stops as it starts (S10).
 PREPARE_MARK = "[prepare] "
+
+
+def _ready_catalog(db_path):
+    """Have the catalog ready to open before anything reads it: for a library on a network
+    drive that makes this Mac's working copy (catalog_work). When another computer changed the
+    library while this Mac still had changes to save, the person chooses here which catalog to
+    use; the other is kept. Returns "" when ready, else the sentence to stop with."""
+    from moonglade import catalog_work, mac
+    try:
+        catalog_work.path_for(db_path)
+        return ""
+    except catalog_work.Conflict as e:
+        pick = mac.dialog(
+            "This library's catalog was changed by another computer, and this Mac has changes "
+            "that were never saved to it.\n\nChoose which catalog to use. The other one is kept "
+            "on this Mac, and no pictures are affected.",
+            ("Use the library's", "Use this Mac's", "Not now"))
+        use = {"Use this Mac's": "mac", "Use the library's": "library"}.get(pick)
+        if not use:
+            return str(e)
+        try:
+            kept = e.work.resolve(use)
+            print("The other catalog is kept here: {}".format(kept))
+            catalog_work.path_for(db_path)
+            return ""
+        except (OSError, catalog_work.CatalogWorkError) as again:
+            return str(again)
+    except (OSError, catalog_work.CatalogWorkError) as e:
+        return str(e)
+
+
 # How long a server must serve before its start counts as clean (S1).
 CLEAN_SERVE_S = 600.0
 
@@ -783,6 +820,12 @@ def main():
 
     db_path = out_dir / "catalog.db"
 
+    # A library on a network drive is worked on from a copy of its catalog (catalog_work).
+    stopped = _ready_catalog(db_path)
+    if stopped:
+        print("\n" + PREPARE_MARK + stopped + "\n", file=sys.stderr)
+        return 3
+
     # No catalog yet -> schema-init an empty db and boot; the setup wizard guides from
     # there. The legacy catalog.csv auto-seed was retired 2026-08-24 (#19).
     if _catalog._db_is_empty(db_path):
@@ -1005,6 +1048,8 @@ def main():
             srv.server_close()
         except Exception:
             pass
+        from moonglade import catalog_work
+        catalog_work.finish()        # a network library gets the last changes before we go
     return _SERVER_CONTROL.get("exit_code", 0)
 
 

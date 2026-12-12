@@ -319,7 +319,8 @@ def backup_catalog(db_path, keep=CATALOG_BACKUP_KEEP, now=None):
     final = db.with_name(CATALOG_BACKUP_PREFIX + stamp + ".db")
     tmp = final.with_name(final.name + ".partial")
     try:
-        src = sqlite3.connect(str(db))
+        from moonglade import catalog_work
+        src = sqlite3.connect(str(catalog_work.path_for(db)))
         try:
             dst = sqlite3.connect(str(tmp))
             try:

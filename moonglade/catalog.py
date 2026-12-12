@@ -24,6 +24,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from moonglade import catalog_search as _catalog_search
+from moonglade import catalog_work as _catalog_work
 from moonglade import loom_files as _loom_files
 
 
@@ -246,7 +247,7 @@ def init_db(db_path):
     fresh table here."""
     db_path = Path(db_path)
     db_path.parent.mkdir(parents=True, exist_ok=True)
-    con = sqlite3.connect(str(db_path))
+    con = sqlite3.connect(str(_catalog_work.path_for(db_path)))
     con.executescript(_CREATE_TABLE)
     con.commit()
     con.close()
@@ -550,7 +551,7 @@ def migrate(db_path, force=False):
             return
         if not force and time.monotonic() < _MIGRATE_RETRY_AT.get(key, 0.0):
             return                           # queued behind the attempt that found it locked
-        con = sqlite3.connect(str(db_path), timeout=MIGRATE_BUSY_TIMEOUT_S)
+        con = sqlite3.connect(str(_catalog_work.path_for(db_path)), timeout=MIGRATE_BUSY_TIMEOUT_S)
         busy = False
         try:
             for sql in _MIGRATIONS:
@@ -596,7 +597,8 @@ def catalog(db_path):
     commit for you (an uncommitted write is rolled back on close, exactly as it
     was under _connect)."""
     migrate(db_path)
-    con = sqlite3.connect(str(db_path))
+    # path_for: the file itself, or this Mac's working copy when the library is on a network drive.
+    con = sqlite3.connect(str(_catalog_work.path_for(db_path)))
     con.row_factory = sqlite3.Row
     # mg_loom_render(media_id) -> 1|0: is this picture a render the Loom made? Only the
     # `type:loom` search operator (and its Storage-bar segment) calls it; nothing runs it
@@ -635,7 +637,7 @@ def catalog_csv_text(rows):
 def load_catalog(db_path):
     """Return all rows as a list of plain dicts, oldest-first."""
     db_path = Path(db_path)
-    if not db_path.exists():
+    if not _catalog_work.path_for(db_path).exists():
         return []
     with catalog(db_path) as con:
         rows = con.execute("SELECT * FROM catalog").fetchall()
@@ -769,10 +771,11 @@ def bulk_replace_prompt(db_path, media_ids, find, replace):
 def _db_is_empty(db_path):
     """Return True if the database has no rows (missing or freshly initialised)."""
     db_path = Path(db_path)
-    if not db_path.exists():
+    real = _catalog_work.path_for(db_path)
+    if not real.exists():
         return True
     try:
-        con = sqlite3.connect(str(db_path))
+        con = sqlite3.connect(str(real))
         count = con.execute("SELECT COUNT(*) FROM catalog").fetchone()[0]
         con.close()
         return count == 0

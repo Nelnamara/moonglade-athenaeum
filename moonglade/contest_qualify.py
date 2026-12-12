@@ -23,6 +23,8 @@ import sqlite3
 import threading
 import time
 
+from moonglade import catalog_work as _catalog_work
+
 VERSIONS_TTL_S = 24 * 3600.0
 MAX_LOOKUPS = 24
 LOOKUP_PAUSE_S = 0.25
@@ -85,7 +87,8 @@ def used_version_ids(db_path):
     """Every model and LoRA version id the catalog's pictures were made with."""
     out = set()
     try:
-        con = sqlite3.connect("file:%s?mode=ro" % str(db_path).replace("\\", "/"), uri=True)
+        con = sqlite3.connect("file:%s?mode=ro" % str(_catalog_work.path_for(db_path)).replace("\\", "/"),
+                              uri=True)
     except sqlite3.Error:
         return out
     try:
