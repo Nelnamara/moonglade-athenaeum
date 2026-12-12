@@ -32,6 +32,7 @@ git tags. Full prose notes for tagged versions live on
 - **A library folder copied from Windows no longer opens an empty library.** On a Mac or Linux, Moonglade stops and names the folder instead. (2026-12-11)
 - **The launcher's messages show on a Mac**, in a message box as on Windows, and it offers to install missing packages there too. (2026-12-11)
 - **More finds its way on a Mac:** ffmpeg from Homebrew is found however Moonglade was started, the Mirror's Connect looks in the Mac's browser folders (macOS may still refuse; the bookmark works either way), and the Windows-only Desktop shortcut button is hidden. (2026-12-11)
+- **The Generate drawer asks less of your graphics chip while its settings are open.** It no longer blurs a page that is already blurred behind it. This may stop the gallery flickering now and then on a Mac. (2026-12-11)
 - **"Fix" on a broken file says it started when it did.** On a fast computer it could say it hadn't, after finishing. (2026-12-11)
 
 ## [3.23.0] - 2026-11-22 — Load-Bearing
