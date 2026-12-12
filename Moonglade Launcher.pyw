@@ -65,7 +65,7 @@ if _venv_python:
     os.execv(_venv_python, [_venv_python, os.path.join(here, _paths.LAUNCHER_NAME)] + sys.argv[1:])
 
 # How a person on this system writes the log's place.
-SERVE_LOG_SHOWN = os.path.join("local", "logs", "serve.log")
+SERVE_LOG_SHOWN = "local/logs/serve.log".replace("/", os.sep)
 
 
 def _serve_log_path():

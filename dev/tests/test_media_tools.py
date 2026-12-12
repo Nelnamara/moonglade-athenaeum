@@ -20,6 +20,7 @@ import subprocess
 from types import SimpleNamespace
 
 import pytest
+import sys
 
 from moonglade import backup as core
 from moonglade import gallery as g
@@ -99,6 +100,7 @@ def test_the_binaries_are_resolved_once_each_and_separately(monkeypatch):
     export has to keep serving -- one shared answer would gate the two together."""
     import shutil
     asked = []
+    monkeypatch.setattr(sys, "platform", "linux")       # a Mac asks again in Homebrew's folders
     monkeypatch.setattr(shutil, "which",
                         lambda n: asked.append(n) or ("/opt/bin/" + n if n == "ffmpeg" else None))
     media_tools_mod._reset_tool_cache()

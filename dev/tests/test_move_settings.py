@@ -89,7 +89,7 @@ def test_with_neither_the_default_stays_the_default(r):
     done = _prepare()
     assert "library_dir" not in settings.read() and "port" not in settings.read()
     assert done.library == r.app / "pixai_backup"
-    assert settings.server()["port"] == 5000
+    assert settings.server()["port"] == settings.DEFAULT_PORT
 
 
 def test_d_s_serve_txt_host_and_port(r):
