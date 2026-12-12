@@ -3,7 +3,9 @@
 
 Double-click to start the web gallery and open it in your browser, with NO terminal
 window (.pyw runs under pythonw.exe). This is the "click to launch straight into the
-web interface" entry point.
+web interface" entry point. On a Mac, double-click Moonglade.command instead: it makes
+Moonglade's own Python environment (.venv) once and then starts this file in it. Started with
+any other Python while that folder is there, this file switches to it first.
 
 It runs as a tiny SUPERVISOR: it starts the web server (`python -m moonglade.gallery`, from
 this folder) as a child and watches it.
@@ -30,8 +32,8 @@ taken, a crash) is said in a message box, with the reason from serve.log.
 Just before the server starts, it looks that the packages requirements.txt names are installed in
 the Python that runs this launcher (moonglade.deps). A first install often has none of them: the
 manual `pip install` ran for some other Python, and the server would die with "Flask is required".
-It names what is missing and, on a Yes in a message box, installs it with that same Python;
-nothing is installed without one.
+It names what is missing and, on a Yes in a message box (Windows and Mac), installs it with
+that same Python; nothing is installed without one.
 """
 import os
 import subprocess
@@ -50,8 +52,20 @@ here = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, here)
 from moonglade import paths as _paths    # noqa: E402
 from moonglade import deps as _deps      # noqa: E402 -- standard library only: runs before flask exists
+from moonglade import mac as _mac        # noqa: E402 -- standard library only
 
 os.chdir(here)                     # so config.json / pixai_backup resolve here
+
+# The app's own environment (.venv, made by Moonglade.command) holds the packages: run there,
+# whichever Python opened this file. IN_VENV_ENV marks the switch as made, so it happens once.
+IN_VENV_ENV = "MOONGLADE_VENV"
+_venv_python = "" if os.environ.get(IN_VENV_ENV) or _deps.in_venv() else _deps.venv_python(here)
+if _venv_python:
+    os.environ[IN_VENV_ENV] = "1"
+    os.execv(_venv_python, [_venv_python, os.path.join(here, _paths.LAUNCHER_NAME)] + sys.argv[1:])
+
+# How a person on this system writes the log's place.
+SERVE_LOG_SHOWN = os.path.join("local", "logs", "serve.log")
 
 
 def _serve_log_path():
@@ -73,7 +87,7 @@ def _log_line(line):
 def _stop(message):
     """Say plainly why Moonglade cannot start, where a person will see it, and stop. Under
     pythonw there is no console, so it is a Windows message box (and a line in serve.log when
-    that can be written); elsewhere, stderr."""
+    that can be written); on a Mac, stderr and a message box; elsewhere, stderr."""
     text = "Moonglade couldn't get ready to start.\n\n" + message
     _log_line(text.replace("\n\n", " "))
     if sys.platform == "win32":
@@ -86,7 +100,17 @@ def _stop(message):
         sys.stderr.write(text + "\n")                   # None under pythonw
     except Exception:                                   # noqa: BLE001
         pass
+    if sys.platform == "darwin":
+        _mac.dialog(text)
     sys.exit(1)
+
+
+if sys.version_info < (3, 10):
+    _stop("Moonglade needs Python 3.10 or newer, and this is Python %d.%d:\n%s\n\n%s" % (
+        sys.version_info[0], sys.version_info[1], sys.executable,
+        "Double-click Moonglade.command instead; it finds a newer one or says where to get it."
+        if sys.platform == "darwin" else "Install a newer Python from python.org, then start "
+        "Moonglade again."))
 
 
 # Single instance: if a Moonglade server is ALREADY answering on this port, don't start a second
@@ -334,12 +358,17 @@ def _why_it_stopped(rc, since=0):
     marked = [ln.split("[prepare] ", 1)[1] for ln in tail if "[prepare] " in ln]
     if marked:
         return marked[-1]
+    # A port it could not have: the server said so in full, from this line to the end.
+    refused = [i for i, ln in enumerate(tail) if ln.startswith("Refusing to start: ")]
+    if refused:
+        return "\n".join(ln for ln in tail[refused[-1]:]
+                         if not ln.startswith("[launcher] ")).strip()
     # The launcher's own start/end lines (_record) are not the server's output: left out, so the
     # box shows the same last lines it always did.
     last = [ln.strip() for ln in tail if ln.strip() and not ln.startswith("[launcher] ")][-3:]
     text = "The server stopped as it started (code %s)." % rc
     if last:
-        text += " The end of local\\logs\\serve.log says:\n\n" + "\n".join(last)
+        text += " The end of " + SERVE_LOG_SHOWN + " says:\n\n" + "\n".join(last)
     return text
 
 
@@ -358,8 +387,11 @@ def _repoint_shortcuts():
 
 
 def _asked_yes(text):
-    """A Yes/No message box (MB_YESNO | MB_ICONQUESTION); True only for Yes. Where there is no
-    box (not Windows) or it cannot be shown, the answer is No: nothing installs unasked."""
+    """A Yes/No message box (MB_YESNO | MB_ICONQUESTION on Windows, Not Now / Install on a Mac);
+    True only for Yes. Where there is no box or it cannot be shown, the answer is No: nothing
+    installs unasked."""
+    if sys.platform == "darwin":
+        return _mac.dialog(text, ("Not Now", "Install"), icon="note") == "Install"
     if sys.platform != "win32":
         return False
     try:
@@ -386,7 +418,12 @@ def _packages_it_needs():
     names = ", ".join(lacking)
     manual = _deps.manual_command(req)
     said_yes = False
-    if sys.platform == "win32":
+    if sys.platform == "darwin" and _deps.externally_managed():
+        # Homebrew's Python takes no packages: the starter makes an environment that does.
+        _stop("Moonglade needs some Python packages that aren't installed yet: " + names
+              + ".\n\nDouble-click Moonglade.command in Moonglade's folder to install them and "
+              "start, or run:\n" + manual)
+    if sys.platform in ("win32", "darwin"):
         question = ("Moonglade needs some Python packages that aren't installed yet: " + names
                     + ".\n\nInstall them now? This runs pip for the Python that runs Moonglade:\n"
                     + sys.executable + "\n\nIt can take a minute or two. Moonglade starts when "
@@ -409,7 +446,7 @@ def _packages_it_needs():
               + "\n\nInstall Python from python.org (it includes pip), or run\n"
               + _deps.ensurepip_command() + "\nfirst, then start Moonglade again.")
     _stop("Installing the packages didn't work (pip ended with code %s). " % code
-          + ("The end of local\\logs\\serve.log says:\n\n" + tail + "\n\n" if tail else "\n\n")
+          + ("The end of " + SERVE_LOG_SHOWN + " says:\n\n" + tail + "\n\n" if tail else "\n\n")
           + "To install them by hand, run:\n" + manual)
 
 

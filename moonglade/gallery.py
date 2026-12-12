@@ -533,6 +533,19 @@ def _count_clean_start(prepared):
         pass
 
 
+def _find_the_port_help(owner, port):
+    """The lines that say how to find what holds `port`, for this system."""
+    if sys.platform == "win32":
+        return ("  Find it:  netstat -ano | findstr :{}      (then: taskkill /F /PID <pid>)\n"
+                .format(port))
+    said = ""
+    if sys.platform == "darwin" and owner != "moonglade" and port in (5000, 7000):
+        said = ("  On a Mac this is usually AirPlay Receiver. To turn it off: System Settings >\n"
+                "  General > AirDrop & Handoff > AirPlay Receiver.\n")
+    return said + ("  Find it:  lsof -nP -iTCP:{} -sTCP:LISTEN      (then: kill <pid>)\n"
+                   .format(port))
+
+
 def _say_port_refused(owner, port):
     who = ("another Moonglade server is ALREADY serving"
            if owner == "moonglade" else "something else is listening")
@@ -540,26 +553,26 @@ def _say_port_refused(owner, port):
     if owner == "moonglade":
         print("  Open the one that's already running:  http://localhost:{}/\n"
               .format(port), file=sys.stderr)
+    find = _find_the_port_help(owner, port)
+    windows = sys.platform == "win32"       # the only system that lets two servers share a port
     if _supervised():
         # Started by Moonglade Launcher, which passes no flags: the port and the switches are
         # in settings.json, and that is where the way out is.
         settings = _paths.settings_path()
-        print("  Find it:  netstat -ano | findstr :{}      (then: taskkill /F /PID <pid>)\n"
-              "  Or use a different port: set \"port\" to {} in {} (the launcher passes\n"
-              "  no flags), then start Moonglade again.\n"
-              "\n"
-              "  Starting anyway would bind a SECOND server to the same port -- Windows\n"
-              "  allows that -- and requests would land on either one at random. Add\n"
-              "  \"--allow-port-reuse\" to \"launch_args\" in the same file if you genuinely\n"
-              "  want that.\n".format(port, port + 1, settings), file=sys.stderr)
+        print(find + "  Or use a different port: set \"port\" to {} in {} (the launcher passes\n"
+              "  no flags), then start Moonglade again.\n".format(port + 1, settings),
+              file=sys.stderr)
+        if windows:
+            print("  Starting anyway would bind a SECOND server to the same port -- Windows\n"
+                  "  allows that -- and requests would land on either one at random. Add\n"
+                  "  \"--allow-port-reuse\" to \"launch_args\" in the same file if you genuinely\n"
+                  "  want that.\n", file=sys.stderr)
         return
-    print("  Find it:  netstat -ano | findstr :{}      (then: taskkill /F /PID <pid>)\n"
-          "  Or just use a different port:  --port {}\n"
-          "\n"
-          "  Starting anyway would bind a SECOND server to the same port -- Windows\n"
-          "  allows that -- and requests would land on either one at random. Pass\n"
-          "  --allow-port-reuse if you genuinely want that.\n".format(port, port + 1),
-          file=sys.stderr)
+    print(find + "  Or just use a different port:  --port {}\n".format(port + 1), file=sys.stderr)
+    if windows:
+        print("  Starting anyway would bind a SECOND server to the same port -- Windows\n"
+              "  allows that -- and requests would land on either one at random. Pass\n"
+              "  --allow-port-reuse if you genuinely want that.\n", file=sys.stderr)
 
 
 def _say_port_unbindable(port, err):
@@ -573,8 +586,10 @@ def _say_port_unbindable(port, err):
               file=sys.stderr)
     else:
         print("  Use a different port:  --port {}\n".format(port + 1), file=sys.stderr)
-    print("  On Windows a port can be held back by the system (an excluded range); list those\n"
-          "  with:  netsh int ipv4 show excludedportrange protocol=tcp\n", file=sys.stderr)
+    if sys.platform == "win32":
+        print("  On Windows a port can be held back by the system (an excluded range); list\n"
+              "  those with:  netsh int ipv4 show excludedportrange protocol=tcp\n",
+              file=sys.stderr)
 
 
 def _port_taken_early(args, planned):
@@ -655,7 +670,9 @@ def prepare_tls(host, https_everywhere, bonjour_name, hostname=None, lan_ip=None
             hostname = _socket.gethostname()
         ip = moonglade_bonjour.lan_ip() if lan_ip is None else lan_ip
         cert_p, key_p = _tls.ensure_certificate(
-            dns_names=[hostname, hostname + ".local",
+            # (a Mac's own host name already ends in .local)
+            dns_names=[hostname] + ([] if hostname.lower().endswith(".local")
+                                    else [hostname + ".local"]) + [
                        moonglade_bonjour.hostname_label(bonjour_name) + ".local"],
             ip_addresses=[ip or ""])
         ctx = _tls.server_context(cert_p, key_p)

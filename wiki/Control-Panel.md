@@ -293,7 +293,9 @@ they stay buttons, with their confirm and their server's-own-machine gate exactl
 ### The rest of the rules
 
 - It's an **in-process timer, not an OS cron**: jobs fire only while the gallery is running.
-  For always-on backups, point Windows Task Scheduler at the CLI instead. The action runs
+  On a Mac, start Moonglade when you log in (**System Settings > General > Login Items**, add
+  `Moonglade.command`) and this timer does the rest.
+  For always-on backups on Windows, point Task Scheduler at the CLI instead. The action runs
   `python` with the arguments below, and its **Start in** is the app's folder (the one
   holding `config.json`), which is where `python -m moonglade` finds the app:
 

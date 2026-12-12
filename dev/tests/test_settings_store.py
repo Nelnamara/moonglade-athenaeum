@@ -32,7 +32,7 @@ def test_a_missing_file_reads_as_nothing_stored(tmp_path):
     assert not paths.settings_path().exists()
     assert settings.read() == {}
     assert settings.library_dir() == ""
-    assert settings.server() == {"host": "127.0.0.1", "port": 5000, "bonjour_enabled": False,
+    assert settings.server() == {"host": "127.0.0.1", "port": settings.DEFAULT_PORT, "bonjour_enabled": False,
                                  "bonjour_name": "Moonglade"}
     assert settings.launch_args() == [] and settings.mirror_to_pixai() is False
 
@@ -166,10 +166,10 @@ def test_the_server_settings(tmp_path):
     assert settings.server("127.0.0.1", 6000)["host"] == "127.0.0.1"   # explicit wins
     assert settings.server("127.0.0.1", 6000)["port"] == 6000
     settings.set_values(host="not-an-ip", port="junk")
-    assert settings.server()["host"] == "127.0.0.1" and settings.server()["port"] == 5000
+    assert settings.server()["host"] == "127.0.0.1" and settings.server()["port"] == settings.DEFAULT_PORT
     settings.set_values(port=99999)
-    assert settings.server()["port"] == 5000
-    assert g.resolve_server_settings()["port"] == 5000              # the server asks the same
+    assert settings.server()["port"] == settings.DEFAULT_PORT
+    assert g.resolve_server_settings()["port"] == settings.DEFAULT_PORT              # the server asks the same
 
 
 def test_launch_args_hold_only_lasting_switches(tmp_path):

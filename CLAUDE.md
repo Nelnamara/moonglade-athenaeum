@@ -116,7 +116,8 @@ effect if they're in the file that loads every session.)*
   surface, a quick workshop for something small — but never build a visual change straight from
   prose. Verify against whatever that source was.
 - **Treat and launch the dev server the way a plain user would** — through `Moonglade Launcher.pyw`:
-  never `python -m moonglade.gallery` bare; use the launcher. Only the launcher sets supervised
+  never `python -m moonglade.gallery` bare; use the launcher. On a Mac that is `Moonglade.command`, which
+  starts the launcher in the app's own `.venv`. Only the launcher sets supervised
   mode, and without it `/api/server/restart` 409s, silently removing the owner's Restart
   button. This machine's settings live in the git-ignored `local\settings.json` beside it (3.19
   and earlier: `serve.txt` and config.json's app-written keys, which the first 3.20 start folds

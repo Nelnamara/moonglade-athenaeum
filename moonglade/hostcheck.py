@@ -30,12 +30,14 @@ Pure functions plus one cached name set; nothing here opens a socket or does a D
 from __future__ import annotations
 
 import ipaddress
+import os
 import socket
 
 REFUSED_STATUS = 421
 REFUSED_WORDS = ("This Moonglade answers only to this computer's own names and addresses. "
                  "Open it by its address (for example http://localhost:<port>/ or the PC's "
-                 "LAN address), or add the name to allowed_hosts in local\\settings.json.")
+                 "LAN address), or add the name to allowed_hosts in %s."
+                 % os.path.join("local", "settings.json"))
 
 
 def host_name(header):

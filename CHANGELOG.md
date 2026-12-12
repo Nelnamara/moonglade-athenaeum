@@ -22,9 +22,17 @@ git tags. Full prose notes for tagged versions live on
 - **The Loom no longer re-uploads a frame by itself.** When PixAI refuses a frame, the shot says so and nothing more is sent; it used to quietly upload the frame again and send a second time. (2026-12-11)
 
 ### Added
+- **Moonglade starts on a Mac with a double-click.** `Moonglade.command` finds Python, sets Moonglade up the first time without touching your Mac's own Python, and opens it in your browser. It keeps running when you close the window. (2026-12-11)
 - **V4.2 and V4.2 Lite video engines.** Both appear in the Video drawer and the Loom's Video tab. (2026-12-11)
 - **A Length slider for video.** V4.2 takes 5 to 30 seconds, V4.0 and Tsubaki 5 to 15, and V3.0 Lite 5 or 10. On V4.2 the clips you attach count against the 30 seconds: a template's own clip counts too. A length that does not fit is shortened to fit before anything is priced or sent, and the send's receipt says so; the command line refuses it instead. (2026-12-11)
 - **Video templates.** A shelf of PixAI's video templates in the Video drawer and the Loom: pick one, add your picture and send. The price shown is for exactly what is sent. (2026-12-11)
+
+### Fixed
+- **On a Mac, Moonglade no longer collides with AirPlay.** It uses port 5057 there, because macOS keeps 5000 for AirPlay Receiver. A port you saved yourself is kept. When a port is taken, the message now says how to find out why on your own system. (2026-12-11)
+- **A library folder copied from Windows no longer opens an empty library.** On a Mac or Linux, Moonglade stops and names the folder instead. (2026-12-11)
+- **The launcher's messages show on a Mac**, in a message box as on Windows, and it offers to install missing packages there too. (2026-12-11)
+- **More finds its way on a Mac:** ffmpeg from Homebrew is found however Moonglade was started, the Mirror's Connect looks in the Mac's browser folders (macOS may still refuse; the bookmark works either way), and the Windows-only Desktop shortcut button is hidden. (2026-12-11)
+- **"Fix" on a broken file says it started when it did.** On a fast computer it could say it hadn't, after finishing. (2026-12-11)
 
 ## [3.23.0] - 2026-11-22 — Load-Bearing
 

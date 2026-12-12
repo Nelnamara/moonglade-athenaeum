@@ -35,7 +35,11 @@ Stuck? Read the [Setup page](https://github.com/Nelnamara/moonglade-athenaeum/wi
 
 ## ⚡ Quickstart — one key, that's it
 
-**On Windows, first time?** Double-click **`Install Moonglade.cmd`** in the app's folder, once. It installs Python for your account if the PC has no Python 3.10 or newer (no administrator needed), installs the packages Moonglade needs, then opens Moonglade in your browser. If you downloaded the folder, Windows may ask "Do you want to run this file?"; choose Run. After that, double-click **`Moonglade Launcher.pyw`** whenever you want Moonglade. Everyone else follows the steps below.
+**On Windows, first time?** Double-click **`Install Moonglade.cmd`** in the app's folder, once. It installs Python for your account if the PC has no Python 3.10 or newer (no administrator needed), installs the packages Moonglade needs, then opens Moonglade in your browser. If you downloaded the folder, Windows may ask "Do you want to run this file?"; choose Run. After that, double-click **`Moonglade Launcher.pyw`** whenever you want Moonglade.
+
+**On a Mac?** Install Python 3.10 or newer ([python.org](https://www.python.org/downloads/macos/) or `brew install python`), then double-click **`Moonglade.command`** in the app's folder, now and whenever you want Moonglade. It sets everything up the first time. macOS asks for your permission once for a downloaded copy: [On a Mac](https://github.com/Nelnamara/moonglade-athenaeum/wiki/Setup#on-a-mac).
+
+Everyone else follows the steps below.
 
 ```bash
 python -m pip install -r requirements.txt

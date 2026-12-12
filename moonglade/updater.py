@@ -15,6 +15,7 @@ import sys
 import threading
 import time
 
+from moonglade import deps as _deps
 from moonglade import paths as _paths
 
 
@@ -542,6 +543,14 @@ def run_update(restart_fn, tag, pip_fn=None, log_fn=None, backup_fn=None):
         rc, out = (pip_fn or _pip_install)()
         if rc != 0:
             msg = "dependency install failed:\n" + out[:600]
+            if "externally-managed-environment" in out:
+                msg = ("dependency install failed: this Python doesn't allow packages to be "
+                       "installed into it. " + (
+                           "Start Moonglade once with Moonglade.command (it makes Moonglade's own "
+                           "Python environment), then update again."
+                           if sys.platform == "darwin" else
+                           "Make Moonglade's own Python environment, start Moonglade again, then "
+                           "update:\n" + _deps.manual_command(_paths.requirements_path())))
             if old_head:
                 rrc, rout = _git(["reset", "--hard", old_head])
                 msg += ("\n\nRolled back to %s — this install is unchanged."

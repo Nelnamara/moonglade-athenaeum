@@ -110,7 +110,16 @@ def test_branding_validation_and_lan_gate(tmp_path):
     assert r.status_code == 200           # a logged-in LAN session is trusted like the owner here
 
 
+def _as_windows(monkeypatch):
+    """The Desktop shortcut route is a Windows one: let it run on any system (the PowerShell it
+    would start is stood in for)."""
+    import types
+    from moonglade import routes_branding
+    monkeypatch.setattr(routes_branding, "sys", types.SimpleNamespace(platform="win32"))
+
+
 def test_shortcut_writes_lnk_via_powershell(tmp_path, monkeypatch):
+    _as_windows(monkeypatch)
     import subprocess
     _cut_fake_marks(tmp_path)
     captured = {}
@@ -157,6 +166,7 @@ def test_branding_survives_corrupt_manifests(tmp_path):
 
 
 def test_shortcut_requires_cut_ico(tmp_path, monkeypatch):
+    _as_windows(monkeypatch)
     import subprocess
 
     def boom(*a, **k):
@@ -979,6 +989,7 @@ def test_the_shortcut_route_accepts_an_uploaded_custom_mark(tmp_path, monkeypatc
     """The whole point: before the cut, this route answered 400 'no .ico cut for it' for
     every custom mark. subprocess.run is stubbed exactly as the shipped shortcut test
     stubs it -- no real Desktop shortcut is written."""
+    _as_windows(monkeypatch)
     import subprocess
     monkeypatch.setattr(branding_mod, "_mark_earned", lambda *a, **k: True)
     captured = {}
@@ -1086,6 +1097,7 @@ def test_panel_summary_marks_carry_earned_so_the_lock_renders(tmp_path, monkeypa
 
 
 def test_shortcut_route_refuses_a_locked_mark(tmp_path, monkeypatch):
+    _as_windows(monkeypatch)
     # The Desktop .lnk icon IS the app's real icon, so a locked reward mark's art
     # must not become it -- the same 403 the active-mark POST gives.
     _cut_bound_marks(tmp_path)

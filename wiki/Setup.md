@@ -5,9 +5,9 @@
 **You need a PixAI membership.** The API key this app runs on comes with a membership; a free PixAI account cannot get one, and without a key nothing here works.
 
 1. **Download** the zip from the [latest Release](https://github.com/Nelnamara/moonglade-athenaeum/releases/latest) and unzip it somewhere you will keep it.
-2. **Double-click `Install Moonglade.cmd`.** It sets up Python and everything else for you. If Windows asks "Do you want to run this file?", choose Run.
+2. **On Windows, double-click `Install Moonglade.cmd`.** It sets up Python and everything else for you. If Windows asks "Do you want to run this file?", choose Run. **On a Mac, double-click `Moonglade.command`**; the first time, macOS needs your permission ([On a Mac](#on-a-mac)).
 3. **Paste your API key** when Moonglade asks for it.
-4. **Open the gallery.** The installer opens it for you; after that, double-click `Moonglade Launcher.pyw`.
+4. **Open the gallery.** It opens by itself; after that, double-click `Moonglade Launcher.pyw` on Windows or `Moonglade.command` on a Mac.
 
 Stuck? Read the rest of this page before asking; most questions are answered there.
 
@@ -15,10 +15,34 @@ Stuck? Read the rest of this page before asking; most questions are answered the
 
 **On Windows, first time?** Double-click **Install Moonglade** (`Install Moonglade.cmd`) in the app's folder, once. It looks for Python 3.10 or newer and, if the PC has none, installs Python 3.13 for your account only (it uses winget and needs no administrator; if winget is missing it opens python.org and tells you what to tick). Then it installs the packages and opens Moonglade in your browser. For a downloaded folder Windows may ask "Do you want to run this file?"; choose Run. After that, double-click **Moonglade Launcher** whenever you want Moonglade, and skip the rest of this section. `Install Moonglade.cmd --check` only reports what it found and what it would do, and installs nothing. The setup file does not run from a network share (`\\server\share`); copy the folder to the PC first.
 
+### On a Mac
+
+1. **Get Python 3.10 or newer**, if you don't have it: the macOS installer from [python.org](https://www.python.org/downloads/macos/), or `brew install python`. The Python that comes with Apple's developer tools is too old, and Moonglade never uses it.
+2. **Double-click `Moonglade.command`** in Moonglade's folder. If you downloaded the zip, macOS refuses the first time, because the file isn't from the App Store or a registered developer. Click **Done**, open **System Settings > Privacy & Security**, scroll down to the line about `Moonglade.command` and click **Open Anyway**. You only do this once.
+3. A Terminal window shows what it is doing. The first time, it makes Moonglade its own Python environment (a hidden `.venv` folder inside Moonglade's folder, so nothing is added to your Mac's Python) and installs the packages. Then Moonglade opens in your browser at [localhost:5057](http://localhost:5057), and you can close the window.
+
+After that, double-click `Moonglade.command` whenever you want Moonglade. To stop it, use **Stop** in the Control Panel; closing the Terminal window doesn't. To start it when you log in, add `Moonglade.command` under **System Settings > General > Login Items**.
+
+- **The port is 5057 on a Mac**, not 5000: macOS's own AirPlay Receiver uses 5000. Where this guide says `localhost:5000`, use 5057.
+- **Commands.** Where this guide says `python`, type `.venv/bin/python` from Moonglade's folder: `.venv/bin/python -m moonglade --count`.
+- **Video posters and the Loom's export** need ffmpeg: `brew install ffmpeg`.
+- **Other devices on your network.** When you turn on LAN discovery, macOS asks whether Python may accept incoming connections. Choose **Allow**.
+- **Moving from a PC?** Copy `config.json` and your library folder, not the PC's `local` folder: its settings name Windows folders. Then set the library folder in the Control Panel.
+
+### On anything else, or by hand
+
 Everyone else, on any system: Python 3.10 or newer (`python --version`), then:
 
 ```bash
 python -m pip install -r requirements.txt
+```
+
+If that ends in `externally-managed-environment` (Homebrew's Python and most Linux systems), give
+Moonglade its own environment; the launcher finds it by itself:
+
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
 ```
 
 Or skip that line: double-click **Moonglade Launcher** (`Moonglade Launcher.pyw`) and, if a
@@ -88,7 +112,7 @@ instead: `python "C:\path\to\app\moonglade" --sync`. Before 3.20 the commands na
 files (`python moonglade_backup.py ...`); those files are gone. Going back to an earlier version
 after 3.20 isn't supported, because it won't find your records or settings.
 
-Web gallery (browse, generate, The Loom) — at [localhost:5000](http://localhost:5000):
+Web gallery (browse, generate, The Loom) — at [localhost:5000](http://localhost:5000), or [localhost:5057](http://localhost:5057) on a Mac:
 ```bash
 python -m moonglade.gallery
 ```

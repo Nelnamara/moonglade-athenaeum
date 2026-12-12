@@ -1484,6 +1484,8 @@ function MarksSection({
   const marks = summary.branding.marks || [];
   const anims = summary.branding.anims || [];
   const cur = marks.find((m) => m.id === summary.branding.mark) || null;
+  // The Desktop shortcut is a Windows one; the server says whether it can make it.
+  const canShortcut = summary.branding.launcher_shortcut !== false;
   const anim = summary.branding.anim || "classic";
   // The four animation settings (the workshop's "there should be a speed and size
   // slider" ask, plus glow's own colour/direction pair). `local` mirrors the server
@@ -1645,11 +1647,14 @@ function MarksSection({
       {isLocal && (
         <>
           <div className="mgcp-tilesmall" style={{ marginTop: 4 }}>
-            The selected mark doubles as this machine's app launcher and browser-tab icon.
+            {canShortcut ? "The selected mark doubles as this machine's app launcher and browser-tab icon."
+              : "The selected mark doubles as the browser-tab icon."}
           </div>
-          <button type="button" className="mgcp-launcherbtn" onClick={setShortcut} disabled={busy}>
-            Set {cur ? (cur.label || cur.id) : "mark"} as launcher
-          </button>
+          {canShortcut ? (
+            <button type="button" className="mgcp-launcherbtn" onClick={setShortcut} disabled={busy}>
+              Set {cur ? (cur.label || cur.id) : "mark"} as launcher
+            </button>
+          ) : null}
         </>
       )}
       {msg && <div className="mgcp-tilenote"><MsgLine m={msg} /></div>}

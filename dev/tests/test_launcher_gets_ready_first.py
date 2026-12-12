@@ -81,8 +81,7 @@ def launch(monkeypatch, tmp_path):
         monkeypatch.setattr(deps, "missing", lambda path: [])   # see test_first_run_deps.py
         monkeypatch.setattr(ctypes, "windll", types.SimpleNamespace(
             user32=types.SimpleNamespace(MessageBoxW=box)), raising=False)
-        if windows:
-            monkeypatch.setattr(sys, "platform", "win32")
+        monkeypatch.setattr(sys, "platform", "win32" if windows else "linux")
         monkeypatch.chdir(tmp_path)              # it changes directory; this puts it back
         try:
             runpy.run_path(str(LAUNCHER), run_name="__main__")
