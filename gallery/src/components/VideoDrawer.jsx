@@ -172,6 +172,13 @@ let lineSeq = 0;
 const TPL_GRADS = ["#5b3d8f,#1d1a3a", "#2f5f7a,#1a1a35", "#8a4a77,#241a3f", "#4a4f9a,#1b1838",
   "#3a7a6a,#171b33", "#7a5a3a,#201a30", "#6a3d8f,#161430", "#3d6a9a,#1c1a3c"];
 
+/* A template's cover; the tile of colour when it has none or its picture will not load. */
+function TemplateArt({ src, grad }) {
+  const [failed, setFailed] = useState("");
+  if (src && failed !== src) return <img className="mgd-tplart" src={src} alt="" decoding="async" onError={() => setFailed(src)} />;
+  return <i className="mgd-tplart" style={{ background: "linear-gradient(140deg," + grad + ")" }} />;
+}
+
 // A Loom render's submit id ([a-z0-9], well inside the server's [A-Za-z0-9_-]{1,64}): one per
 // Go click, so the server's journal can tell a replay of THIS render from a new one.
 const newSubmitId = () => "d" + Date.now().toString(36)
@@ -1242,8 +1249,7 @@ const VideoDrawer = forwardRef(function VideoDrawer(props, ref) {
                   <button key={t.toolId} type="button" className={"mgd-tpl" + (cur ? " cur" : "")} aria-pressed={cur}
                     title={t.name + " · " + (t.engineLabel || t.engine) + (cur ? " — applied (click to remove)" : "")}
                     onClick={() => pickTemplate(t)}>
-                    {t.art ? <img className="mgd-tplart" src={t.art} alt="" decoding="async" />
-                      : <i className="mgd-tplart" style={{ background: "linear-gradient(140deg," + TPL_GRADS[i % TPL_GRADS.length] + ")" }} />}
+                    <TemplateArt src={t.art} grad={TPL_GRADS[i % TPL_GRADS.length]} />
                     <b>{t.name}</b>
                     <span>{t.engineLabel || t.engine}{t.membershipTier ? " · " + t.membershipTier : ""}</span>
                   </button>

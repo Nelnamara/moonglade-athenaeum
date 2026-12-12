@@ -7509,6 +7509,11 @@ ${"=".repeat(48)}
     "#6a3d8f,#161430",
     "#3d6a9a,#1c1a3c"
   ];
+  function TemplateArt({ src, grad }) {
+    const [failed, setFailed] = useState("");
+    if (src && failed !== src) return /* @__PURE__ */ react_global_shim_default.createElement("img", { className: "mgd-tplart", src, alt: "", decoding: "async", onError: () => setFailed(src) });
+    return /* @__PURE__ */ react_global_shim_default.createElement("i", { className: "mgd-tplart", style: { background: "linear-gradient(140deg," + grad + ")" } });
+  }
   var newSubmitId = () => "d" + Date.now().toString(36) + Math.random().toString(36).slice(2, 10) + Math.random().toString(36).slice(2, 10);
   var answerFlags = (a) => {
     const b = a && a.body;
@@ -8465,7 +8470,7 @@ ${"=".repeat(48)}
           title: t.name + " \xB7 " + (t.engineLabel || t.engine) + (cur2 ? " \u2014 applied (click to remove)" : ""),
           onClick: () => pickTemplate(t)
         },
-        t.art ? /* @__PURE__ */ react_global_shim_default.createElement("img", { className: "mgd-tplart", src: t.art, alt: "", decoding: "async" }) : /* @__PURE__ */ react_global_shim_default.createElement("i", { className: "mgd-tplart", style: { background: "linear-gradient(140deg," + TPL_GRADS[i % TPL_GRADS.length] + ")" } }),
+        /* @__PURE__ */ react_global_shim_default.createElement(TemplateArt, { src: t.art, grad: TPL_GRADS[i % TPL_GRADS.length] }),
         /* @__PURE__ */ react_global_shim_default.createElement("b", null, t.name),
         /* @__PURE__ */ react_global_shim_default.createElement("span", null, t.engineLabel || t.engine, t.membershipTier ? " \xB7 " + t.membershipTier : "")
       );
