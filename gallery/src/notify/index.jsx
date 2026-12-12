@@ -41,9 +41,11 @@ import "../styles/notify.css";
 
 let installed = false;
 
-export function installNotify() {
+export function installNotify({ resumeJobs = false } = {}) {
   if (installed) return;
   installed = true;
+  // Before jobsStore.start() below asks for the first rows.
+  if (resumeJobs) jobsStore.onFirstRows(jobs.resume);
 
   window.Toast = { show: toastStore.show };
   window.Jobs = { track: jobs.track, register: jobs.register };

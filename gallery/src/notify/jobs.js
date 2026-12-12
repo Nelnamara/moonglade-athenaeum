@@ -39,6 +39,7 @@ import { apiPost } from "../api.js";
 import { invalidate } from "../hooks/swrStore.js";
 import { refresh as trayRefresh } from "./jobsStore.js";
 import { cadenceFor } from "./pollCadence.js";
+import { resumable } from "./resumeJobs.js";
 import { LIBRARY } from "../apiRoutes.js";
 
 const seen = {};
@@ -72,6 +73,25 @@ export function track(id, label, cb, count) {
   if (!id || seen[id]) return;
   register(id, label, count);
   poll(id, cb);
+}
+
+/* A page load picks its unfinished generations back up (which ones: notify/resumeJobs.js).
+   `rows` is the job log's first answer after the load. READS ONLY, like everything here: the job
+   is already registered, so nothing is POSTed, and `seen` keeps a job this tab is already
+   following from getting a second loop. The done toast is the tray's own (jobsStore.js).
+
+   The gallery calls this (main.jsx); the Loom does not, because it follows its own renders and
+   would poll each one twice. */
+export function resume(rows) {
+  resumable(rows, Date.now()).forEach((j) => {
+    if (seen[j.id]) return;
+    seen[j.id] = true;
+    poll(j.id, (phase) => {
+      if (phase !== "done") return;
+      window.dispatchEvent(new CustomEvent("mg-gen-done"));
+      if (window.Ach) window.Ach.check();
+    }, j.startedAt);
+  });
 }
 
 /* The callback contract, as hosts see it:

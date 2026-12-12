@@ -9044,10 +9044,19 @@ ${"=".repeat(48)}
     });
     seeded = true;
   }
+  var firstRows = null;
+  function onFirstRows(fn) {
+    firstRows = fn;
+  }
   function refresh() {
     return apiGet("/api/jobs").then((d) => {
       const rows = d && d.jobs || [];
       toastTransitions(rows);
+      if (firstRows && d && !d.error) {
+        const fn = firstRows;
+        firstRows = null;
+        fn(rows);
+      }
       if (d && !d.error) note(d.update);
       if (d && !d.error) noteServerNotice(d.notice);
       if (d && !d.error && d.inbox) pollListeners.forEach((fn) => {
@@ -9091,6 +9100,14 @@ ${"=".repeat(48)}
     refresh().then(schedule);
   }
 
+  // ../gallery/src/notify/resumeJobs.js
+  function resumable(rows, now2) {
+    return (rows || []).filter((j) => j && (j.status || "running") === "running" && j.type === "generate" && (j.source || "web") === "web" && /^\d{6,}$/.test(String(j.job_id || ""))).map((j) => {
+      const began = (Number(j.started_at) || 0) * 1e3 || now2;
+      return { id: String(j.job_id), startedAt: Math.min(now2, Math.max(began, now2 - STALE_AT_MS)) };
+    });
+  }
+
   // ../gallery/src/notify/jobs.js
   var seen = {};
   var pending2 = {};
@@ -9109,6 +9126,17 @@ ${"=".repeat(48)}
     if (!id || seen[id]) return;
     register(id, label, count2);
     poll(id, cb);
+  }
+  function resume(rows) {
+    resumable(rows, Date.now()).forEach((j) => {
+      if (seen[j.id]) return;
+      seen[j.id] = true;
+      poll(j.id, (phase) => {
+        if (phase !== "done") return;
+        window.dispatchEvent(new CustomEvent("mg-gen-done"));
+        if (window.Ach) window.Ach.check();
+      }, j.startedAt);
+    });
   }
   function poll(id, cb, startedAt, tier) {
     const existing = pending2[id];
@@ -11356,9 +11384,10 @@ ${"=".repeat(48)}
 
   // ../gallery/src/notify/index.jsx
   var installed = false;
-  function installNotify() {
+  function installNotify({ resumeJobs = false } = {}) {
     if (installed) return;
     installed = true;
+    if (resumeJobs) onFirstRows(resume);
     window.Toast = { show };
     window.Jobs = { track, register };
     window.JobsCard = {
