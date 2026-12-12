@@ -10213,10 +10213,25 @@ _RF_BREAK_WEBP_JS = """(() => {
 })();"""
 
 
+# Counts the app's own lookups of the pack's inbox picture: InboxIcon.jsx loads it through an Image().
+_RF_COUNT_INBOX_LOOKUPS_JS = """(() => {
+  window.__inboxLookups = 0;
+  const d = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'src');
+  Object.defineProperty(HTMLImageElement.prototype, 'src', {configurable: true, enumerable: true,
+    get() { return d.get.call(this); },
+    set(v) { if (String(v).indexOf('/branding/rewards/inbox.png') >= 0) window.__inboxLookups++;
+             d.set.call(this, v); } });
+})();"""
+
+
 def test_the_inbox_picture_falls_back_to_the_envelope_and_the_pack_copy_wins_when_present(logged_in_page):
     """With no pack copy and a module copy that will not decode, the header button and the phone's Menu
     row draw today's ✉ glyph. With the pack's rewards/inbox.png present, the pack's copy is drawn instead
-    of the module's, and it is asked for once a page however often the icon is drawn."""
+    of the module's, and the app looks it up once a page however often the icon is drawn.
+
+    The lookups are counted in the page, not as requests: the browser asks again by itself when it
+    paints the CSS background (page.route turns its HTTP cache off), one to three requests for the
+    same single lookup, which failed this test on master too on an M-series Mac."""
     page, _ = _rf_desktop(logged_in_page, init=_RF_BREAK_WEBP_JS)
     page.wait_for_selector(".ib-door.inbox .ib-inboxglyph")
     g = page.evaluate(_RF_DOORS_JS)
@@ -10231,33 +10246,28 @@ def test_the_inbox_picture_falls_back_to_the_envelope_and_the_pack_copy_wins_whe
     assert ic["glyphIcon"] and ic["glyph"] == "" and ic["inbox"] is None, ic
     page.context.close()
 
-    # the pack has it: the pack's copy, asked for once
+    # the pack has it: the pack's copy, looked up once
     from io import BytesIO
 
     from PIL import Image
     buf = BytesIO()
     Image.new("RGBA", (64, 64), (200, 120, 60, 255)).save(buf, "PNG")
-    asked = []
     page = logged_in_page(width=390, height=844, is_mobile=True, has_touch=True)
+    page.add_init_script(_RF_COUNT_INBOX_LOOKUPS_JS)
     _rf_routes(page)
-    page.route("**/branding/rewards/inbox.png", lambda r: (asked.append(1), r.fulfill(
-        status=200, content_type="image/png", body=buf.getvalue()))[1])
+    page.route("**/branding/rewards/inbox.png", lambda r: r.fulfill(
+        status=200, content_type="image/png", body=buf.getvalue()))
     _visit(page, "/")
     page.wait_for_selector(".glm-iconbtn[title=More] .ib-menubadge")
     _dismiss_any_achievement_toast(page)
-    first = None
-    for _ in range(3):                         # the Menu opened three times: no new ask after the first
+    for _ in range(3):                         # the Menu opened three times: still the one lookup
         page.click(".glm-iconbtn[title=More]")
         page.wait_for_selector(".glm-menu-item .ib-inboxic.small[style*='background-image']")
         ic = page.evaluate(_RF_ROW_ICON_JS)
         assert "/branding/rewards/inbox.png" in ic["inbox"]["bg"], ic
         page.mouse.click(195, 12)
         page.wait_for_selector(".glm-sheet", state="detached")
-        if first is None:
-            # the one probe, plus the paint itself (the /branding/ route answers no-cache)
-            first = len(asked)
-            assert 1 <= first <= 2, asked
-    assert len(asked) == first, ("resolved once a page: a reopened Menu asks nothing more", asked)
+        assert page.evaluate("window.__inboxLookups") == 1, "resolved once a page"
 
 
 # Each panel's emblem (owner, 2026-10-04: "a larger version of the icon in the top right of each of
