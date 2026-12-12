@@ -19,6 +19,8 @@ a second copy of anything for you to clean up.
     moonglade.mgpack       the art pack (and its .version note)
     icons\                 the icons your Desktop and Start-menu shortcuts show
     banners\               a banner you wear that can't be drawn again
+    catalog-work\          on a Mac, for a library on a network drive: the catalog being worked
+                           on, before it is saved back to the library
     cache\                 things the app makes again whenever it needs them
     logs\                  serve.log (the server's console) and moonglade.log (the app's log)
   gallery\  loom\  wiki\  static\   the rest of the app
@@ -64,7 +66,9 @@ logins, and the art tree if you uploaded branding art. Everything else rebuilds 
 Moonglade makes it again at the next start. The art pack downloads again and you sign the
 Mirror in again. You'd also re-pick what you'd changed in the Control Panel: the port, the
 library folder, LAN discovery, the Mirror switch and your branding picks. A banner you wear that
-can't be drawn again lives there too, so it would go. The caches and logs simply start fresh.
+can't be drawn again lives there too, so it would go. The caches and logs simply start fresh. On a
+Mac with its library on a network drive, stop Moonglade first and let it finish: changes not yet
+saved to the library are in there too.
 
 **I moved my library to another drive.**
 Point the Control Panel's library folder at it. Your presets, boards and achievements go with it,
