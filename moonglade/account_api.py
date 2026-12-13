@@ -1026,8 +1026,9 @@ def run_cards(args):
         return {"cards": 0}
     print("Free-generation cards (kaisuuken) -- model-locked. Auto-applied on --confirm; a\n"
           "matching card makes that generation cost 0 credits (use --no-card to opt out).\n"
-          "Videos can need MORE THAN ONE ticket (a 15s clip needs 3): if you hold fewer than\n"
-          "the job needs, no card is used and it costs the FULL credit price.\n")
+          "Videos can need MORE THAN ONE ticket, and PixAI decides how many tickets a clip\n"
+          "takes: a video preview prints what PixAI's card check says for that clip. If you\n"
+          "hold fewer than the job needs, no card is used and it costs the FULL credit price.\n")
     total = 0
     for c in cards:
         total += int(c.get("count") or 0)
@@ -1035,9 +1036,10 @@ def run_cards(args):
         print("  {:>3}x  {:<22} {:<13} model={:<20} exp {}".format(
             c.get("count") or 0, c.get("name"), "[" + c["category"] + "]",
             model, str(c["expires"])[:10]))
-    # "tickets", not "generations": a video ticket is one per 5 seconds, so 16 video tickets
-    # is 5 fifteen-second clips, not 16 (the header above says so; this line used to contradict it).
-    print("\n{} tickets total (one image or 5s of video each). The matching card is attached\n"
+    # "tickets", not "generations": a clip can take several, and how many is PixAI's call
+    # (/kaisuuken/check's consumeAmount for that job), not a per-second rule (DESIGN_3.24 6).
+    print("\n{} tickets total (one image each; PixAI decides how many a clip takes). The "
+          "matching card is attached\n"
           "automatically when you generate on its model (nearest-expiry first):".format(total))
     print("  Tsubaki.2 card  -> --generate         (default model already matches)")
     print("  Edit Pro card   -> --edit-image       (default model already matches)")

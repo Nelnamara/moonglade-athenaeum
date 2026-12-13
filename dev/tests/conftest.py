@@ -693,6 +693,25 @@ def _real_machine_files_untouched():
 # The switch create_app() reads to leave its sixty-second scheduler thread unstarted, and the
 # name that thread carries when it does start (issue #77). Tied to moonglade.gallery by
 # dev/tests/test_panel.py::test_the_scheduler_thread_starts_in_the_app_and_stays_off_in_the_suite.
+@pytest.fixture(scope="session", autouse=True)
+def _launcher_stays_in_this_python():
+    """No test leaves this process or opens a message box on a Mac.
+
+    Moonglade Launcher switches to the app's own .venv when there is one (os.execv), and many
+    tests run that file in this process: on a checkout that has been set up as a user would,
+    the switch would replace pytest itself. Its mark is set for the whole session, so it counts
+    as already made; a test about the switch clears it. Likewise a stopped start shows a real
+    message box on a Mac, which would wait for a click: no test shows one."""
+    from moonglade import mac
+    mp = pytest.MonkeyPatch()
+    mp.setenv("MOONGLADE_VENV", "1")
+    mp.setattr(mac, "dialog", lambda text, buttons=("OK",), icon="caution": "")
+    try:
+        yield
+    finally:
+        mp.undo()
+
+
 SCHEDULER_SWITCH = "MOONGLADE_DISABLE_SCHEDULER"
 SCHEDULER_THREAD_NAME = "mg-scheduler"
 

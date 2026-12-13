@@ -8,19 +8,19 @@ for prune / reconcile (see [Deleting & Sync](Deleting)).
 ## Running it from a terminal
 
 ```bash
-python -m moonglade.gallery                          # http://127.0.0.1:5000
+python -m moonglade.gallery                          # http://127.0.0.1:5000 (5057 on a Mac)
 python -m moonglade.gallery --port 5757
 python -m moonglade.gallery --host 0.0.0.0           # LAN: other devices use https://
 python -m moonglade.gallery --rebuild-thumbs         # regenerate thumbnails
 ```
 
 Started this way the server is not managed, so the Control Panel's **⟳ Restart** is
-disabled — **`Moonglade Launcher.pyw`** is the everyday launch. All of the server's options:
+disabled — **`Moonglade Launcher.pyw`** (on a Mac, **`Moonglade.command`**) is the everyday launch. All of the server's options:
 
 | Flag | Default | Meaning |
 |---|---|---|
 | `--out` | the library folder set in the Control Panel, else `pixai_backup` | the backup folder that holds `catalog.db`. Typing it always wins over the saved setting, for that start only. A run that names its own library never moves one, and refuses a library still in an older layout |
-| `--port` | `5000` | the port to listen on — or the port saved on the Control Panel's **LAN discovery** card (it lives in `local\settings.json`). Typing it always wins |
+| `--port` | `5000` (`5057` on a Mac) | the port to listen on — or the port saved on the Control Panel's **LAN discovery** card (it lives in `local\settings.json`). Typing it always wins |
 | `--host` | `127.0.0.1` | the address to listen on — or the saved one (also in `local\settings.json`). `0.0.0.0` lets other devices on your network in. Typing it always wins |
 | `--https` | off | use HTTPS on **this PC too**. Other devices on your network always get HTTPS once Moonglade listens there (see [Using HTTPS](#using-https)); this switch adds the PC's own `https://localhost:<port>` and stops answering plain `http://` there. Same certificate either way |
 | `--allow-port-reuse` | off | start even if something is already listening on the port. Off on purpose: Windows lets a **second** server share a port that is already serving, and requests then land on either one at random |

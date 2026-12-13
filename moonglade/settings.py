@@ -33,10 +33,12 @@ which runs before anything reads a setting (moonglade.setup.prepare).
 import copy
 import json
 import os
+import sys
 import threading
 import time
 from pathlib import Path
 
+from moonglade import mac as _mac
 from moonglade import paths as _paths
 
 LIBRARY_DIR = "library_dir"
@@ -50,7 +52,8 @@ ALLOWED_HOSTS = "allowed_hosts"
 KEYS = (LIBRARY_DIR, HOST, PORT, BONJOUR, MIRROR_TO_PIXAI, LAUNCH_ARGS, BRANDING, ALLOWED_HOSTS)
 
 DEFAULT_HOST = "127.0.0.1"
-DEFAULT_PORT = 5000
+# 5000 is taken on a Mac: macOS's own AirPlay Receiver listens there.
+DEFAULT_PORT = 5057 if sys.platform == "darwin" else 5000
 DEFAULT_BONJOUR_NAME = "Moonglade"
 
 # The server's launch switches that may be stored (launch_args): each one is a plain switch the
@@ -227,15 +230,30 @@ def library_dir():
     return v.strip() if isinstance(v, str) else ""
 
 
+class WrongSystemPath(ValueError):
+    """The stored library folder is a Windows path and this is not Windows; str(e) is the
+    sentence to show."""
+
+
 def library_path(explicit=None):
     """THE library resolver, used by the server, the command line and the MCP server (S8): an
     explicit choice for this one run (--out, MOONGLADE_OUT), then settings.json's library_dir,
     then the default. An explicit one is taken as typed (a relative one is relative to where it
     was typed); a stored or default one that is relative is anchored to the app folder, so every
-    entry point -- whatever its working directory -- opens the same library."""
+    entry point -- whatever its working directory -- opens the same library.
+
+    A stored Windows path (an install copied from a PC) raises WrongSystemPath anywhere else:
+    anchored like a relative one it would quietly open a new, empty library."""
     if explicit:
         return Path(str(explicit))
     stored = library_dir() or _paths.DEFAULT_LIBRARY_DIR
+    if sys.platform != "win32" and _mac.looks_like_windows_path(stored):
+        raise WrongSystemPath(
+            "The library folder saved for this install is %s. That is a Windows path, and this "
+            "computer isn't running Windows. Open %s and set \"library_dir\" to the library's "
+            "folder on this computer, or delete that line to use the %s folder beside the app. "
+            "Then start Moonglade again." % (stored, _paths.settings_path(),
+                                             _paths.DEFAULT_LIBRARY_DIR))
     p = Path(stored).expanduser()
     return p if p.is_absolute() else _paths.library_anchor() / p
 

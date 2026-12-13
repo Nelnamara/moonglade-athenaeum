@@ -10213,10 +10213,25 @@ _RF_BREAK_WEBP_JS = """(() => {
 })();"""
 
 
+# Counts the app's own lookups of the pack's inbox picture: InboxIcon.jsx loads it through an Image().
+_RF_COUNT_INBOX_LOOKUPS_JS = """(() => {
+  window.__inboxLookups = 0;
+  const d = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'src');
+  Object.defineProperty(HTMLImageElement.prototype, 'src', {configurable: true, enumerable: true,
+    get() { return d.get.call(this); },
+    set(v) { if (String(v).indexOf('/branding/rewards/inbox.png') >= 0) window.__inboxLookups++;
+             d.set.call(this, v); } });
+})();"""
+
+
 def test_the_inbox_picture_falls_back_to_the_envelope_and_the_pack_copy_wins_when_present(logged_in_page):
     """With no pack copy and a module copy that will not decode, the header button and the phone's Menu
     row draw today's ✉ glyph. With the pack's rewards/inbox.png present, the pack's copy is drawn instead
-    of the module's, and it is asked for once a page however often the icon is drawn."""
+    of the module's, and the app looks it up once a page however often the icon is drawn.
+
+    The lookups are counted in the page, not as requests: the browser asks again by itself when it
+    paints the CSS background (page.route turns its HTTP cache off), one to three requests for the
+    same single lookup, which failed this test on master too on an M-series Mac."""
     page, _ = _rf_desktop(logged_in_page, init=_RF_BREAK_WEBP_JS)
     page.wait_for_selector(".ib-door.inbox .ib-inboxglyph")
     g = page.evaluate(_RF_DOORS_JS)
@@ -10231,33 +10246,28 @@ def test_the_inbox_picture_falls_back_to_the_envelope_and_the_pack_copy_wins_whe
     assert ic["glyphIcon"] and ic["glyph"] == "" and ic["inbox"] is None, ic
     page.context.close()
 
-    # the pack has it: the pack's copy, asked for once
+    # the pack has it: the pack's copy, looked up once
     from io import BytesIO
 
     from PIL import Image
     buf = BytesIO()
     Image.new("RGBA", (64, 64), (200, 120, 60, 255)).save(buf, "PNG")
-    asked = []
     page = logged_in_page(width=390, height=844, is_mobile=True, has_touch=True)
+    page.add_init_script(_RF_COUNT_INBOX_LOOKUPS_JS)
     _rf_routes(page)
-    page.route("**/branding/rewards/inbox.png", lambda r: (asked.append(1), r.fulfill(
-        status=200, content_type="image/png", body=buf.getvalue()))[1])
+    page.route("**/branding/rewards/inbox.png", lambda r: r.fulfill(
+        status=200, content_type="image/png", body=buf.getvalue()))
     _visit(page, "/")
     page.wait_for_selector(".glm-iconbtn[title=More] .ib-menubadge")
     _dismiss_any_achievement_toast(page)
-    first = None
-    for _ in range(3):                         # the Menu opened three times: no new ask after the first
+    for _ in range(3):                         # the Menu opened three times: still the one lookup
         page.click(".glm-iconbtn[title=More]")
         page.wait_for_selector(".glm-menu-item .ib-inboxic.small[style*='background-image']")
         ic = page.evaluate(_RF_ROW_ICON_JS)
         assert "/branding/rewards/inbox.png" in ic["inbox"]["bg"], ic
         page.mouse.click(195, 12)
         page.wait_for_selector(".glm-sheet", state="detached")
-        if first is None:
-            # the one probe, plus the paint itself (the /branding/ route answers no-cache)
-            first = len(asked)
-            assert 1 <= first <= 2, asked
-    assert len(asked) == first, ("resolved once a page: a reopened Menu asks nothing more", asked)
+        assert page.evaluate("window.__inboxLookups") == 1, "resolved once a page"
 
 
 # Each panel's emblem (owner, 2026-10-04: "a larger version of the icon in the top right of each of
@@ -11743,12 +11753,13 @@ def test_the_video_tab_shows_a_card_per_model_with_its_price_for_this_picture(lo
     page.wait_for_selector(".mgd-mcards", state="visible")
     _settle(page)
     cards = _video_cards(page, ".mgdock")
-    assert len(cards) >= 8, cards
+    assert len(cards) == 7, cards        # 3.24: the engines PixAI still offers (VIDEO_PICKER_ENGINES)
     cur = [c for c in cards if c["use"] == "in use"]
     assert [c["title"] for c in cur] == ["V4.0 Lite Preview"], cards
     assert cur[0]["caps"] == ["multi-ref", "audio", "15s", "end-frame", "default"]
     assert cur[0]["lines"][0] == "First Frame · First & Last · Multi-Reference"
-    assert all(c["lines"][1] == "pick a picture" for c in cards), [c["lines"] for c in cards]
+    # 3.24 (board 1A): modes, the engine's length range, one price at the slider's length, the card line.
+    assert all(c["lines"][2] == "pick a picture" for c in cards), [c["lines"] for c in cards]
     assert asked == [], "nothing is priced without a picture"
     go = ".mgdock-gocol .mgdock-gen"   # the video drawer portals its Go into the column's slot
     # Entering a mode or a field re-prices at once: usePriceProbe.refresh blanks the button's
@@ -11762,7 +11773,7 @@ def test_the_video_tab_shows_a_card_per_model_with_its_price_for_this_picture(lo
                   ".setRefs([{media_id: '424242', thumb: '/thumbs/424242.jpg'}])")
     try:
         page.wait_for_function("""() => { const c = document.querySelector('.mgd-mcard.cur .mgd-mcprice');
-            return c && c.textContent === '5s 27,500 · 10s 55,000 · 15s 82,500'; }""")
+            return c && c.textContent === '≈ 27,500 credits'; }""")
     except _PlaywrightTimeout:
         raise AssertionError("the card in use never priced: %r / asked %r"
                              % (_video_cards(page, ".mgdock")[:2], asked[:3])) from None
@@ -11771,14 +11782,16 @@ def test_the_video_tab_shows_a_card_per_model_with_its_price_for_this_picture(lo
     _settle(page)
     cards = {c["title"]: c for c in _video_cards(page, ".mgdock")}
     lite = cards["V4.0 Lite Preview"]
-    assert lite["lines"][2] == "Your free card covers this" and lite["cover"], lite
+    assert lite["lines"][1] == "5–15 s" and lite["lines"][3] == "Your free card covers this" \
+        and lite["cover"], lite
     assert lite["coverColor"] == _token_color(page, "--emerald")
     flash = cards["Tsubaki Video Flash"]
     assert flash["lines"] == ["First Frame · First & Last · Multi-Reference · no negative, no camera",
-                              "5s 11,900 · 10s 23,800 · 15s 35,700", "No free card covers this"], flash
+                              "5–15 s", "≈ 11,900 credits", "No free card covers this"], flash
     assert "cheap" in flash["caps"]
-    v27 = cards["V2.7 (High Dynamics)"]
-    assert v27["lines"][1] == "5s 28,000 · 10s 56,000" and v27["lines"][2] == "Never card-covered", v27
+    assert "V2.7 (High Dynamics)" not in cards, "3.24 offers only the engines PixAI still lists"
+    lite30 = cards["V3.0 Lite"]
+    assert lite30["lines"][1] == "5 or 10 s" and lite30["lines"][2] == "≈ 9,000 credits", lite30
     for c in cards.values():
         assert c["right"] <= c["vw"] and c["left"] >= 0, c
     assert len({json.dumps(b, sort_keys=True) for b in asked}) == len(asked), "each payload is asked once"
@@ -11806,8 +11819,8 @@ def test_the_phone_video_mode_shows_the_model_cards_inside_the_screen(logged_in_
     page.locator(".cm-videohost .mgd-mcards").scroll_into_view_if_needed()
     _settle(page)
     cards = _video_cards(page, ".cm-videohost")
-    assert len(cards) >= 8 and all(c["left"] >= 0 and c["right"] <= c["vw"] for c in cards), cards
-    assert all(c["lines"][1] == "pick a picture" for c in cards)
+    assert len(cards) == 7 and all(c["left"] >= 0 and c["right"] <= c["vw"] for c in cards), cards
+    assert all(c["lines"][2] == "pick a picture" for c in cards)
     # Entering Video mode re-prices at once: usePriceProbe.refresh blanks the button to
     # "checking the price…" synchronously and settles on the idle words only after
     # PRICE_DEBOUNCE_MS (250ms); _settle is two frames. Wait for the settled state.

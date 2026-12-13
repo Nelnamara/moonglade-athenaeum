@@ -49,7 +49,6 @@ def register(app, ctx):
     _export_lock = ctx._export_lock
     _find_local_video_file = ctx._find_local_video_file
     _gen_session = ctx._gen_session
-    _input_media_id = ctx._input_media_id
     _legacy_loom_kv_dir = ctx._legacy_loom_kv_dir
     _legacy_loom_kv_path = ctx._legacy_loom_kv_path
     _log_gen_failure = ctx._log_gen_failure
@@ -714,7 +713,7 @@ def register(app, ctx):
              that cannot be sent (an imported local_ id) is refused, and only then is
              "sending" appended -- two POSTs racing each other cannot both pass;
           7. the existing road: resolve_img -> build_request -> core.submit (READ_ONLY
-             again -> free card -> before_send -> ONE gql_mutate);
+             again -> free card -> before_send -> ONE create-door POST);
           8. the outcome is journalled as submitted | refused | not_sent | may_have_started
              from whether the mutation was reached (on_send) and whether PixAI's answer was
              a definite refusal. A lost answer is NEVER recorded as a refusal: that would free
@@ -899,8 +898,8 @@ def register(app, ctx):
                     # submit. The field accepts catalog ids; the all-upload tasks were this
                     # very code re-uploading. (moonglade-internal/probes/
                     # PROBE_2026-08-22_r2v-refs-and-video-fields.md) If PixAI ever refuses
-                    # an id synchronously, the upload-and-retry below catches it; see the
-                    # note there on why the July refusal may have been asynchronous.
+                    # an id, the refusal is shown and the owner picks another frame (3.24:
+                    # there is no automatic re-upload).
                     return s
                 if s.startswith("data:"):             # a Loom thumbnail -> upload it
                     try:
@@ -943,81 +942,15 @@ def register(app, ctx):
                 if held:
                     return held
                 held_key = video_key
-            try:
-                attempt["sent"] = False
-                task_id = _gen_road.submit(session_, req, **hooks)["task_id"]
-            except core.PixAIError as e:
-                # SURVEYED, not guessed. getTaskById across the owner's own video history
-                # (2026-07-26, read-only, no credits) found EVERY i2vPro task carrying an
-                # in-catalog media id -- 5 of 5, zero uploads, across v3.2 / v4.0 / v4.0.1 and
-                # spanning 2026-06-08 to 2026-07-22. Two of them are dated 2026-07-20, the very
-                # day the "catalog ids are refused" bug was recorded, and they rendered fine.
-                #
-                # So PixAI never changed and i2vPro has always accepted a generation-OUTPUT id.
-                # The July conclusion was generalised from the R2V error name
-                # `invalid_reference_image_media_id`, and the resulting shared helper made every
-                # gallery i2v re-upload its frame for a week.
-                #
-                # This fallback is therefore INSURANCE, not a coin-flip: cheap, already tested,
-                # and it keeps a spend path working if that July observation turns out to be real
-                # under some condition this survey did not cover.
-                #
-                # The passthrough attempt is what MATTERS for NSFW work: uploading converts an
-                # image PixAI already holds and already vetted into a brand-new upload, and the
-                # content scanner then refuses it (403 NSFW_DETECTED, no task) while the very
-                # same frames pass on the website. The upload was manufacturing the rejection.
-                #
-                # Safe ONLY when PixAI answered with a GraphQL error and REJECTED the task (a
-                # definite refusal, checked below), so there is nothing created and nothing
-                # charged to duplicate. A partial success is not that (spend review S1).
-                # Both error names: `invalid_media_id` (i2vPro) and
-                # `invalid_reference_image_media_id` (R2V's own field). The passthrough now
-                # applies to every mode (probe 2026-08-22), so the fallback does too.
-                #
-                # HONEST SCOPE (adversarial review 2026-08-22): this only catches a
-                # SYNCHRONOUS GraphQL rejection. The 2026-07-20 failures came "with a full
-                # refund", which means those tasks were created and charged, then failed
-                # ASYNCHRONOUSLY -- a path that surfaces through the poll's failure_reason
-                # (_task_failure_reason), never through this except. So this is a free
-                # belt-and-braces for a sync refusal, not a guarantee; the user-facing
-                # safety net for an async refusal is the poll reporting the reason.
-                err = str(e)
-                if "invalid_media_id" not in err and "invalid_reference_image_media_id" not in err:
-                    raise
-                # Spend review S1: the error TEXT is not enough. A GraphQL answer can carry
-                # `errors` AND a resolved `data` at once -- a partial success, where the task
-                # was created and charged -- and it can name invalid_media_id all the same.
-                # Only a definite refusal created nothing; anything else goes to the classifier
-                # below and is journalled may_have_started, never submitted a second time.
-                if not _gen_road.definite_refusal(e):
-                    raise
-                # Spend review N1: the refused first attempt sent nothing that exists, so from
-                # here "sent" describes the fallback alone. A re-upload that fails below is
-                # then journalled not_sent, not may_have_started (which held the shot for 6 h
-                # over a render that was never created).
-                attempt["sent"] = False
-                video_mark.v = False          # the refused first try made nothing (L1)
-                _logging_ = __import__("logging")
-                _logging_.getLogger(__name__).info(
-                    "passthrough refused (%s); uploading frames and retrying", err[:80])
-                # Session P (BUILD-w5-p open call 5, owner-confirmed 2026-09-29): KEPT, and
-                # journalled. A GraphQL refusal creates nothing, so this second core.submit is
-                # not a re-send of a render that may exist -- but it IS a second attempt, and
-                # the journal says so, so the owner's spend review can see every one.
-                _journal(fallback=("invalid_reference_image_media_id"
-                                   if "invalid_reference_image_media_id" in err
-                                   else "invalid_media_id"))
-                # Re-resolve ONLY the catalog (digit) ids through the upload path. Anything
-                # else -- a Loom data: thumbnail already uploaded on the first pass, a bare
-                # filename that resolved to "" -- keeps its first-pass result. Re-running
-                # the raw payload here threw the thumbnail's upload away and sent the
-                # base64 blob as a media id (adversarial review, 2026-08-22).
-                image_ids = [m for m in ((_input_media_id(core, session_, raw) if raw.isdigit() else rid)
-                                         for raw, rid in resolved) if m]
-                req = _request_for(image_ids)
-                params = req.parameters   # rebound for the failure log below
-                attempt["sent"] = False
-                task_id = _gen_road.submit(session_, req, **hooks)["task_id"]
+            # ONE send (DESIGN_3.24 2.5): the re-upload fallback that used to follow a refused
+            # first send is gone. It keyed on GraphQL error text; on the create door the same
+            # refusal arrives as a code, and a text match is not allowed. A catalog id passes
+            # straight through (resolve_img), so pressing again sends the same id; a frame PixAI
+            # will not take is replaced by the owner (a fresh pick, or a file from disk). A
+            # definite refusal frees the shot at once; only an unclear answer holds it. The
+            # journal kind `fallback` stays readable for old entries and is never written.
+            attempt["sent"] = False
+            task_id = _gen_road.submit(session_, req, **hooks)["task_id"]
             try:                       # Master of the Loom + Storyweaver telemetry
                 mode = str(p.get("mode") or "R2V").upper()
                 if mode in ("I2V", "FLF", "R2V"):

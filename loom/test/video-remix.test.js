@@ -7,7 +7,7 @@ import path from "node:path";
 import {
   videoRemixFromRow, resolveEngine, NUMERIC_TO_NAME,
 } from "../../gallery/src/gen/videoRemixCore.js";
-import { applyPrefill, buildPayload, snapDuration } from "../../gallery/src/gen/videoDrawerCore.js";
+import { applyPrefill, buildPayload } from "../../gallery/src/gen/videoDrawerCore.js";
 
 /* "↺ Remix for videos" (SCOPE_2026-08-17 §2). videoRemixCore is the PURE (row, taskParams) ->
    prefill+notes mapping (§2.2 matrix, §2.4 disclosures); it and applyPrefill's new `camera` key
@@ -155,7 +155,7 @@ describe("videoRemixFromRow: the full-task shapes (§2.2 matrix)", () => {
 
   test("duration snaps to the roster grid and a too-long shot is flagged for the clamp", () => {
     const { prefill, notes } = videoRemixFromRow(row({}), tp({ video_model: "v3.2", duration: 15 }));
-    assert.equal(prefill.duration, snapDuration(15));       // 15 -- videoRemixCore only snaps
+    assert.equal(prefill.duration, 15);       // 15 -- videoRemixCore keeps whole seconds; the gate clamps
     assert.ok(notes.includes("duration lowered to the engine's max"));  // v3.2 caps at 10
     const clean = videoRemixFromRow(row({}), tp({ video_model: "v4.0.1", duration: 15 }));
     assert.ok(!clean.notes.includes("duration lowered to the engine's max"));  // v4.0.1 allows 15

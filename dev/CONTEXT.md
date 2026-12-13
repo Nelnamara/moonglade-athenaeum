@@ -80,6 +80,12 @@ request once, then either quote it or spend it, both reading the same `parameter
 There is one road for every mode (image, edit, fix, video, enhance), and the mode dispatch
 lives in exactly one place.
 
+**Working copy** (of the catalog) — for a library on a network drive, the Mac's own copy of
+`catalog.db` that every process there opens, saved back to the library whole
+(`moonglade/catalog_work.py`). `path_for(db_path)` is the one question to ask before opening or
+looking at the catalog file; code that opens `catalog.db` any other way sees the library's older
+one. The rules that keep the library's file safe are at the top of that module.
+
 **Library scan** — the one walk of the library folder: `moonglade/gallery.py`'s LIBRARY SCAN
 section, `scan_library()` for the whole tree and `files_for()` for a single media id. It owns
 what a walk skips (the `.part` temp files, the thumbnail and quarantine folders), which file

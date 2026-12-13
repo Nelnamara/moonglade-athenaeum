@@ -13,6 +13,7 @@ those modules as before; gallery's own names are imported inside the function th
 call time, so a test's patch of moonglade.gallery still reaches the route.
 """
 import secrets
+import sys
 
 from flask import jsonify, render_template_string, request, session
 
@@ -146,7 +147,10 @@ def register(app, ctx):
             return jsonify({"ok": False, "error": "Couldn't read a pixai.art session from a "
                             "browser on this machine. Sign in to pixai.art in Chrome/Edge/Brave "
                             "(reload the page once so the token is written), then try again, "
-                            "or use the Connect from PixAI bookmark."}), 200
+                            "or use the Connect from PixAI bookmark." + (
+                                " macOS can stop Moonglade reading the browser's files; the "
+                                "bookmark doesn't need them." if sys.platform == "darwin"
+                                else "")}), 200
         out = _mirror.accept_site_token(bj, _connect_api_key_account)
         if not out.get("ok"):
             return jsonify({"ok": False, "error": out.get("error") or "Not connected."}), 200

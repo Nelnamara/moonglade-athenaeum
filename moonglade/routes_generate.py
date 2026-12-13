@@ -1141,8 +1141,8 @@ def register(app, ctx):
         params = _strip_request(task.get("parameters") or {})
         return jsonify({"source": "pixai", "task_id": tid,
                         "request": _gen_road.request_record(
-                            "edit" if "chat" in params else "video" if (
-                                "i2vPro" in params or "referenceVideo" in params) else "image",
+                            "edit" if "chat" in params else "video" if "i2vPro" in params
+                            else "refvideo" if "referenceVideo" in params else "image",
                             params),
                         "cli": runs.cli_command(core, params)})
 

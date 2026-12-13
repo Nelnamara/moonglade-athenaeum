@@ -11,8 +11,9 @@ body naming none gets the default, pinned so a changed default is a decision and
 
 The pattern is test_video_tsubaki.py's byte-identical-blocks test, one seam lower: PixAI is the
 FakePixAI transport, so what is compared is what would have gone on the wire -- the card check's
-`parameters` and the price query (what /api/price asked PixAI about) against the
-createGenerationTask variables (what /api/loom/generate sent). Nothing reaches the network.
+`parameters` and the price query (what /api/price asked PixAI about) against the create door's
+parameters (what /api/loom/generate sent: /task/create for a First frame or First & last,
+/reference-video/create for a Multi-reference, since 3.24). Nothing reaches the network.
 """
 import json
 from types import SimpleNamespace
@@ -61,7 +62,8 @@ def rig(tmp_path, pixai):
     from tests.conftest import login_test_client
     pixai.on("/task-price", {"actualPrice": PRICE})
     pixai.on("/kaisuuken/check", {"matches": []})
-    pixai.on("createGenerationTask", {"createGenerationTask": {"id": "task-1"}})
+    pixai.on("/task/create", {"id": "task-1"})
+    pixai.on("/reference-video/create", {"id": "task-1"})
     cli = login_test_client(g.create_app(tmp_path))
     return SimpleNamespace(cli=cli, fake=pixai, n=0)
 
@@ -79,9 +81,10 @@ def _price_then_render(rig, body):
     quote = rig.fake.calls_for("/task-price")[0]
     r = rig.cli.post("/api/loom/generate", json={**body, **_loom_keys(rig.n)}).get_json()
     assert r.get("task_id") == "task-1", r
-    (create,) = rig.fake.calls_for("createGenerationTask")
+    (create,) = [c for c in rig.fake.calls if c.verb == "create"]
+    assert create.kind == ("refvideo" if "referenceVideo" in create.parameters else "video")
     return SimpleNamespace(priced=check.body["parameters"], query=quote.params,
-                           sent=create.variables["parameters"])
+                           sent=create.parameters, wire=create.body)
 
 
 def _block(params):
@@ -106,7 +109,8 @@ def test_a_tsubaki_shot_is_priced_and_submitted_on_tsubaki_byte_for_byte(rig, mo
     assert _block(got.sent)["model"] == "tbkv1.0.1"
     assert _block(got.priced)["model"] == "tbkv1.0.1"
     if mode == "R2V":
-        assert got.sent["modelId"] == TBKV_ID, "the reference road sends the engine's own id"
+        assert "modelId" not in got.sent and "modelId" not in got.wire, \
+            "the flat reference route takes no modelId (DESIGN_3.24 2.3)"
     else:
         assert "modelId" not in got.sent, "a Tsubaki i2vPro goes out in the site's name-only shape"
 
@@ -125,7 +129,7 @@ def test_a_multi_reference_shot_carries_its_engine_on_the_reference_road(rig, mo
     got = _price_then_render(rig, _shot("R2V", video_model=model))
     _same_request(got)
     assert got.sent["referenceVideo"]["model"] == model
-    assert got.sent["modelId"] == gen_params_mod.video_model_id(model)
+    assert got.wire["model"] == model and "modelId" not in got.wire
 
 
 def test_two_engines_do_not_collapse_into_one_request(rig):
@@ -155,7 +159,10 @@ def test_a_body_naming_no_engine_is_priced_and_sent_on_the_default(rig, mode, na
     got = _price_then_render(rig, body)
     _same_request(got)
     assert _block(got.sent)["model"] == "v4.0.1"
-    assert got.sent["modelId"] == gen_params_mod.REFVIDEO_MODEL_ID == "2003969750675682808"
+    if mode == "I2V":
+        assert got.sent["modelId"] == gen_params_mod.REFVIDEO_MODEL_ID == "2003969750675682808"
+    else:
+        assert "modelId" not in got.sent
 
 
 def test_naming_the_default_is_the_same_request_as_naming_nothing(rig):
@@ -174,14 +181,14 @@ def test_the_channel_and_the_helper_reach_both_the_quote_and_the_render(rig):
                                         prompt_helper=True))
     _same_request(got)
     for params in (got.priced, got.sent):
-        assert params["isPrivate"] is True and params["channel"] == "private"
+        assert params["channel"] == "private" and "isPrivate" not in params
         assert params["i2vPro"]["usePromptsHelper"] is True
 
 
 def test_a_normal_channel_and_no_helper_are_what_an_unset_shot_sends(rig):
     got = _price_then_render(rig, _shot("I2V", video_model="v4.0.1"))
     for params in (got.priced, got.sent):
-        assert params["isPrivate"] is False and params["channel"] == "normal"
+        assert params["channel"] == "normal" and "isPrivate" not in params
         assert params["i2vPro"]["usePromptsHelper"] is False
 
 

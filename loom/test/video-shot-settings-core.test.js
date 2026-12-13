@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import {
-  MODELS, DURATIONS, gatedShot, applyModelGating, applyPrefill, buildPayload,
+  MODELS, gatedShot, applyModelGating, applyPrefill, buildPayload,
 } from "../../gallery/src/gen/videoDrawerCore.js";
 
 /* ISSUE #90 -- the drawer half of "the Loom's shot keeps its engine" (SPEC_final C, D).
@@ -42,9 +42,9 @@ function shot(mode, images, extra) {
 }
 
 const MODES = ["i2v", "flf", "r2v"];
-// DURATIONS is the matrix the spec names; the off-set lengths ride along so the snap half of
-// the rule is compared too (a hand-typed 8, a 12 from an older board, an over-cap 20).
-const LENGTHS = [...DURATIONS, 3, 8, 12, 20];
+// The lengths the spec named (5, 6, 10, 15) plus the off-range ones, so the clamp half of the
+// rule is compared too (a too-short 3, a hand-typed 8, a 12, an over-15 20, V4.2's 30 and a 40).
+const LENGTHS = [5, 6, 10, 15, 3, 8, 12, 20, 30, 40];
 
 describe("gatedShot is the drawer's own gating rule, as a pure function", () => {
   test("parity: every engine x mode x duration lands where applyModelGating leaves the drawer", () => {
@@ -63,13 +63,17 @@ describe("gatedShot is the drawer's own gating rule, as a pure function", () => 
       }
     }
     assert.equal(n, MODELS.length * MODES.length * LENGTHS.length * 2);
-    assert.equal(MODELS.length, 9, "the roster the spec's matrix names");
+    assert.equal(MODELS.length, 11, "the roster the spec's matrix names (V4.2 and V4.2 Lite since 3.24)");
   });
 
   test("the rule's own answers: last supported mode, the cap, the engine's own set", () => {
     assert.deepEqual(gatedShot("r2v", 15, "v3.2"), { mode: "flf", duration: 10 }, "V3.2 from Multi-Reference: First & Last, 10 s cap");
     assert.deepEqual(gatedShot("flf", 15, "v2.7"), { mode: "i2v", duration: 10 });
-    assert.deepEqual(gatedShot("r2v", 6, "tbkv1.0.1"), { mode: "r2v", duration: 5 }, "no 6 s stop on Tsubaki");
+    assert.deepEqual(gatedShot("r2v", 6, "tbkv1.0.1"), { mode: "r2v", duration: 6 }, "6 s on Tsubaki since 3.24 (5-15)");
+    assert.deepEqual(gatedShot("r2v", 20, "tbkv1.0.1"), { mode: "r2v", duration: 15 }, "clamped to Tsubaki's 15");
+    assert.deepEqual(gatedShot("i2v", 7, "v3.0.2"), { mode: "i2v", duration: 5 }, "V3.0 Lite: the nearer of 5 or 10");
+    assert.deepEqual(gatedShot("r2v", 30, "v4.2"), { mode: "r2v", duration: 30 }, "V4.2 runs to 30");
+    assert.deepEqual(gatedShot("r2v", 30, "v4.2", 10.04), { mode: "r2v", duration: 20 }, "input + output <= 30.25, PixAI's slack");
     assert.deepEqual(gatedShot("i2v", 15, "v4.0"), { mode: "i2v", duration: 15 }, "nothing to move");
   });
 
@@ -89,8 +93,8 @@ describe("gatedShot is the drawer's own gating rule, as a pure function", () => 
     const src = readFileSync(path.join(here, "../../gallery/src/gen/videoDrawerCore.js"), "utf8").replace(/\r\n/g, "\n");
     const start = src.indexOf("export function applyModelGating(");
     const body = src.slice(start, src.indexOf("\n}\n", start));
-    assert.match(body, /gatedShot\(s\.mode, s\.duration, s\.model\)/, "applyModelGating must take its mode and duration from gatedShot");
-    for (const copy of ["MODEL_VMODES[", "MODEL_MAXDUR[", "snapDuration(", "durationAllowed("]) {
+    assert.match(body, /gatedShot\(s\.mode, s\.duration, s\.model, inputSeconds\(s\)\)/, "applyModelGating must take its mode and duration from gatedShot");
+    for (const copy of ["MODEL_VMODES[", "DURATION_RANGE[", "clampDuration(", "durationRange("]) {
       assert.ok(!body.includes(copy), "applyModelGating re-derives the rule itself again (" + copy + ")");
     }
   });

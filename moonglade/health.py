@@ -14,6 +14,7 @@ import os
 import threading
 import time
 
+from moonglade import catalog_work as _catalog_work
 from moonglade import scan as _scan
 
 
@@ -368,7 +369,7 @@ def _health_key(db_path):
     does not exist yet -- a library with no catalog is still a valid thing to report on, and
     None compares equal to None, so it memoizes like any other key."""
     try:
-        st = os.stat(str(db_path))
+        st = os.stat(str(_catalog_work.path_for(db_path)))
         return (st.st_mtime_ns, st.st_size)
     except OSError:
         return None

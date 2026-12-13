@@ -1,7 +1,7 @@
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import {
-  MODELS, DEFAULT_MODEL, VIDEO_MODEL_RETIRED, modelRetired, pickerModels, retiredNote,
+  MODELS, DEFAULT_MODEL, VIDEO_MODEL_RETIRED, PICKER_ENGINES, modelRetired, pickerModels, retiredNote,
   applyPrefill, applyModelGating, setVideoClock,
 } from "../../gallery/src/gen/videoDrawerCore.js";
 import { videoRemixFromRow } from "../../gallery/src/gen/videoRemixCore.js";
@@ -16,9 +16,9 @@ describe("V3.2 retirement (front end)", () => {
   test("the date is the announced instant", () => {
     assert.equal(VIDEO_MODEL_RETIRED["v3.2"], "2026-11-23T03:00:00Z");
   });
-  test("before the cut: picker, prefill and remix are unchanged", () => {
+  test("before the cut: prefill and remix are unchanged (since 3.24 no picker offers V3.2 at all)", () => {
     assert.equal(modelRetired("v3.2", BEFORE), false);
-    assert.ok(pickerModels(BEFORE).some((m) => m.value === "v3.2"));
+    assert.ok(!pickerModels(BEFORE).some((m) => m.value === "v3.2"), "V3.2 left the picker with 3.24 (DESIGN_3.24 3.2)");
     const s = { mode: "i2v", duration: 5, model: DEFAULT_MODEL, slots: [], vidSlots: [], audSlot: null };
     setVideoClock(() => BEFORE);
     try { applyPrefill(s, { video_model: "v3.2", now: BEFORE }); } finally { setVideoClock(null); }
@@ -30,7 +30,7 @@ describe("V3.2 retirement (front end)", () => {
   test("after the cut: not offered, label map keeps V3.2", () => {
     assert.equal(modelRetired("v3.2", CUT), true);
     assert.ok(!pickerModels(CUT).some((m) => m.value === "v3.2"));
-    assert.equal(pickerModels(CUT).length, MODELS.length - 1);
+    assert.equal(pickerModels(CUT).length, PICKER_ENGINES.length);
     assert.equal(MODELS.find((m) => m.value === "v3.2").label, "V3.2");   // old videos keep it
     assert.equal(modelRetired("v4.0.1", CUT + 1e12), false);
   });

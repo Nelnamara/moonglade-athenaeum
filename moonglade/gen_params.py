@@ -523,13 +523,16 @@ DEFAULT_VIDEO_MODEL = "v4.0.1"
 # Video enums banked from the generator i18n (2026-07-02):
 VIDEO_CAMERA_MOVES = ("unset", "horizontal", "pan", "roll", "tilt", "vertical-pan", "zoom")
 VIDEO_AUDIO_LANGS = ("english", "japanese", "chinese", "korean", "none")  # "none" = SE only
-VIDEO_DURATIONS = (5, 6, 10, 15)                  # 15: VIDEO_15S_MODELS only; per engine: VIDEO_MODEL_DURATIONS
 
 # Video model registry: the `.model` NAME a submit carries -> its numeric top-level
 # `modelId` (+ a UI label). A real (card-covered) submit carries BOTH; WITHOUT the modelId
 # PixAI resolves "Unknown or removed model" and no free card can match -- that was the
 # "video card won't tap" bug. All five VERIFIED via --dump-params of real gens (2026-07-06).
 VIDEO_MODELS = {
+    # V4.2 and V4.2 Lite (3.24, PROBE_2026-12-11_v42-shapes 1): the version ids PixAI's public
+    # config and /generation-model-version answer for the two engines.
+    "v4.2":   {"model_id": "2079432504955111333", "label": "V4.2"},
+    "v4.2.1": {"model_id": "2087325148297515304", "label": "V4.2 Lite"},
     "v4.0.1": {"model_id": "2003969750675682808", "label": "V4.0 Lite Preview"},
     "v4.0":   {"model_id": "2003968021137101826", "label": "V4.0 Preview (full)"},
     # The two Tsubaki video engines (PROBE_2026-09-26 V01/V13). The ids are the ones PixAI
@@ -643,27 +646,162 @@ VIDEO_CHANNELS = ("private", "normal")   # private = the site's "Private" channe
 # narrows what a listed engine is sent.
 TSUBAKI_VIDEO_MODELS = ("tbkv1.0", "tbkv1.0.1")
 
-# Allowed durations per engine. The tbkv panel offers 5/10/15 (default 5) with or without a
-# tail frame, and the stored i2vPro schema has only ever allowed "5"/"10"/"15". Absent =>
-# VIDEO_DURATIONS (the existing engines keep their 6 s stop, unchanged by this table).
-VIDEO_MODEL_DURATIONS = {m: (5, 10, 15) for m in TSUBAKI_VIDEO_MODELS}
+# --- 3.24: the engine roster and the one length table (DESIGN_3.24 3.1-3.2, contract C1) -------
+#: The only engines any picker or CLI choice list offers, in the fallback order used when
+#: PixAI's config cannot be read. v3.0, v3.0.1, v2.7 and v3.2 stay in VIDEO_MODELS so old
+#: tasks still read, collect and remix, and leave every picker. V3.0 Lite stays (the board).
+VIDEO_PICKER_ENGINES = ("v4.2", "v4.2.1", "v4.0", "v4.0.1", "tbkv1.0.1", "tbkv1.0", "v3.0.2")
+V42_VIDEO_MODELS = ("v4.2", "v4.2.1")
+
+# The length rule per engine: a whole-second range (any second from lo to hi) or a short list
+# of stops. PixAI's panel (helper-A6rFNf9s.js, step 1 2) gives every engine the floor 5 and a
+# slider; V4.2 tops out at 30, V4.0 and Tsubaki at 15, and V3.0 Lite keeps its 5/10. The
+# read-only engines keep the lengths the app allowed them before 3.24 (they are not offered).
+_VIDEO_RANGES = {"v4.2": (5, 30), "v4.2.1": (5, 30),
+                 "v4.0": (5, 15), "v4.0.1": (5, 15), "tbkv1.0": (5, 15), "tbkv1.0.1": (5, 15)}
+_VIDEO_STOPS = {"v3.0.2": (5, 10), "v3.0": (5, 6, 10), "v3.0.1": (5, 6, 10),
+                "v2.7": (5, 6, 10), "v3.2": (5, 6, 10)}
+#: An engine the table does not know: the lengths every pre-3.24 engine took.
+_VIDEO_STOPS_UNKNOWN = (5, 6, 10)
+#: Reference seconds plus output seconds, at most (V4.2's "input+output <= 30").
+_VIDEO_MAX_TOTAL = {"v4.2": 30, "v4.2.1": 30}
+
+
+def video_durations(model):
+    """THE length rule for one engine (contract C1): {"lo", "hi", "step": 1} for a slider
+    engine, {"stops": [...]} for V3.0 Lite and the read-only engines. Every length reader in
+    Python reads this (the builders, the CLI's --duration check, build_request's gate, the
+    door's value rule); videoDrawerCore.js mirrors it and a test holds the two equal."""
+    m = str(model or "").strip()
+    if m in _VIDEO_RANGES:
+        lo, hi = _VIDEO_RANGES[m]
+        return {"lo": lo, "hi": hi, "step": 1}
+    return {"stops": list(_VIDEO_STOPS.get(m, _VIDEO_STOPS_UNKNOWN))}
+
+
+def video_max_total(model):
+    """Reference-video seconds plus output seconds allowed on this engine, or None."""
+    return _VIDEO_MAX_TOTAL.get(str(model or "").strip())
+
+
+def video_duration_ok(model, d):
+    """True when `d` is a whole number of seconds this engine takes (no bool, no fraction)."""
+    if isinstance(d, bool):
+        return False
+    if isinstance(d, float):
+        if not d.is_integer():
+            return False
+        d = int(d)
+    if not isinstance(d, int):
+        return False
+    rule = video_durations(model)
+    if "stops" in rule:
+        return d in rule["stops"]
+    return rule["lo"] <= d <= rule["hi"]
+
+
+def video_duration_words(model):
+    """The engine's lengths in words, for a refusal or a receipt: "5-30 s" or "5/10 s"."""
+    rule = video_durations(model)
+    if "stops" in rule:
+        return "/".join(str(x) for x in rule["stops"]) + " s"
+    return "{}-{} s".format(rule["lo"], rule["hi"])
+
+
+def input_seconds(durations):
+    """The reference videos' seconds as PixAI counts them: each entry floored, then summed."""
+    import math
+    total = 0
+    for d in durations or []:
+        try:
+            total += int(math.floor(float(d)))
+        except (TypeError, ValueError):
+            continue
+    return total
+
+
+# PixAI's form and its validator measure the reference + output limit on the RAW clip seconds with
+# a quarter-second slack (durationChoices: floor(maxInputPlusOutput - refSeconds + 0.25); its
+# validator refuses refSeconds + output > max + 0.25). Billing floors each clip (input_seconds);
+# the limit does not, so a 10.9 s clip leaves 19 s on V4.2, not 20.
+VIDEO_TOTAL_SLACK = 0.25
+
+
+def raw_input_seconds(durations):
+    """The reference videos' seconds as PixAI's length limit counts them: the raw sum."""
+    total = 0.0
+    for d in durations or []:
+        try:
+            total += float(d)
+        except (TypeError, ValueError):
+            continue
+    return total
+
+
+def video_output_top(cap, durations):
+    """The longest output an engine with a reference + output cap allows beside these clips."""
+    import math
+    return int(math.floor(cap - raw_input_seconds(durations) + VIDEO_TOTAL_SLACK))
+
+
+def check_video_duration(model, d):
+    """The CLI's rule (3.2 "Snap or refuse": a typed number is a request): refuse a length the
+    engine does not take, with its range in the message, before any network call. Returns the
+    length as an int."""
+    from moonglade.backup import PixAIError
+    try:
+        f = float(d)
+    except (TypeError, ValueError):
+        f = None
+    if f is None or not video_duration_ok(model, f):
+        label = (VIDEO_MODELS.get(str(model or "").strip()) or {}).get("label") or model
+        raise PixAIError("{} takes {} -- {!r} is not one of them (nothing was created or "
+                         "charged).".format(label, video_duration_words(model), d))
+    return int(f)
+
+
+def check_video_total(model, duration, input_durations, ref_videos):
+    """V4.2's "input+output <= 30" (3.2): with reference videos attached, their seconds must be
+    known (an unknown length is refused, never guessed) and fit beside the output length.
+    PixAIError, before any network call. No-op on an engine without the rule."""
+    from moonglade.backup import PixAIError
+    cap = video_max_total(model)
+    n = len([v for v in (ref_videos or []) if str(v).strip()])
+    if cap is None or not n:
+        return
+    label = (VIDEO_MODELS.get(str(model).strip()) or {}).get("label") or model
+    if not input_durations or len(input_durations) != n:
+        raise PixAIError("{} counts reference video seconds against its {} s limit, and a "
+                         "reference video's length couldn't be read -- nothing was created or "
+                         "charged.".format(label, cap))
+    top = video_output_top(cap, input_durations)
+    if int(duration) > top:
+        raise PixAIError("{} allows {} s of reference video and output together: the "
+                         "references take {:g} s, so the clip can be at most {} s (nothing was "
+                         "created or charged).".format(label, cap, raw_input_seconds(input_durations),
+                                                       max(top, 0)))
+
 
 # Engines whose panel has no negative prompt / no camera movement. The site's picker `X`
-# adds negativePrompts / cameraMovement only when the panel enables them, and the tbkv panel
-# enables neither. Other engines are unchanged on purpose: a v4.0.1 i2vPro with a negative
-# is on the wire (task 2058947728431110088) and rendered.
-VIDEO_NO_NEGATIVE_MODELS = TSUBAKI_VIDEO_MODELS
-VIDEO_NO_CAMERA_MODELS = TSUBAKI_VIDEO_MODELS
+# adds negativePrompts / cameraMovement only when the panel enables them, and neither the tbkv
+# nor the V4.2 panel (step 1 2) enables them. Other engines are unchanged on purpose: a v4.0.1
+# i2vPro with a negative is on the wire (task 2058947728431110088) and rendered.
+VIDEO_NO_NEGATIVE_MODELS = TSUBAKI_VIDEO_MODELS + V42_VIDEO_MODELS
+VIDEO_NO_CAMERA_MODELS = TSUBAKI_VIDEO_MODELS + V42_VIDEO_MODELS
 
-# Multi-Reference caps per engine (the tbkv panel's multiReference `D`: images 6, videos 0,
-# audio 3). Only the VIDEO cap is enforced at build time (a video reference sent to an
-# engine that takes none); absent => no cap here, as today.
+# Multi-Reference caps per engine: the tbkv panel's multiReference `D` (images 6, videos 0,
+# audio 3) and V4.2's (6 / 2 / 2 as the site offers them; the server allows 10/5/5). All three
+# lists are enforced at build time and by the door; absent => no cap here, as before.
 VIDEO_REF_CAPS = {m: {"images": 6, "videos": 0, "audios": 3} for m in TSUBAKI_VIDEO_MODELS}
+VIDEO_REF_CAPS.update({m: {"images": 6, "videos": 2, "audios": 2} for m in V42_VIDEO_MODELS})
 
-# referenceVideo.ratio: tbkv-only, reference-path only, the 9 values of the site's `Qe`.
-# Omitted (or "adaptive") lets PixAI infer the ratio from the references.
-VIDEO_RATIO_MODELS = TSUBAKI_VIDEO_MODELS
+# referenceVideo.ratio: reference-path only. Tsubaki takes the 9 values of the site's `Qe`;
+# V4.2 offers 7 of them (step 1 2). Omitted (or "adaptive") lets PixAI infer the ratio.
 VIDEO_RATIOS = ("adaptive", "1:1", "2:3", "3:2", "3:4", "4:3", "9:16", "16:9", "21:9")
+VIDEO_MODEL_RATIOS = {m: VIDEO_RATIOS for m in TSUBAKI_VIDEO_MODELS}
+VIDEO_MODEL_RATIOS.update({m: ("adaptive", "21:9", "16:9", "4:3", "1:1", "3:4", "9:16")
+                           for m in V42_VIDEO_MODELS})
+VIDEO_RATIO_MODELS = tuple(VIDEO_MODEL_RATIOS)
 
 # i2vPro engines that go out with NO top-level modelId, whatever VIDEO_MODELS knows. No tbkv
 # i2vPro task exists yet, from the site or from this app (PROBE_2026-09-26 V02 and its open
@@ -671,32 +809,33 @@ VIDEO_RATIOS = ("adaptive", "1:1", "2:3", "3:2", "3:4", "4:3", "9:16", "16:9", "
 # and the probe's tbkv i2vPro price quotes (21,000 for 5 s, 63,000 for 15 s) were taken on that
 # shape. So the unobserved field stays at today's behaviour -- omitted, as it was before tbkv
 # joined VIDEO_MODELS -- and the owner's first First Frame run tests one new thing, not two.
-# Remove an engine from here once a real tbkv i2vPro task shows what the server stamps.
+# Remove an engine from here once a real tbkv i2vPro task shows what the server stamps. V4.2
+# i2v keeps its modelId (DESIGN_3.24 3.2); R1's observation step shows what PixAI stores.
 VIDEO_I2V_NO_MODELID_MODELS = TSUBAKI_VIDEO_MODELS
 
 
-def video_model_durations(model):
-    """The durations (seconds) this engine accepts -- its own set when VIDEO_MODEL_DURATIONS
-    lists it, else the shared VIDEO_DURATIONS."""
-    return VIDEO_MODEL_DURATIONS.get(str(model or "").strip(), VIDEO_DURATIONS)
-
-
-def _check_video_ref_caps(model, video_media_ids):
-    """Refuse video references an engine cannot take (PixAIError at BUILD time: the badge
-    shows it as its note and nothing is created or charged). Only engines listed in
-    VIDEO_REF_CAPS are capped; the drawer holds such refs back and never sends them, so this
-    is the backstop for the CLI and a hand-rolled payload."""
+def _check_video_ref_caps(model, video_media_ids=(), image_media_ids=(), audio_media_ids=()):
+    """Refuse references an engine cannot take (PixAIError at BUILD time: the badge shows it as
+    its note and nothing is created or charged). Only engines listed in VIDEO_REF_CAPS are
+    capped, on all three lists (3.24); the drawer holds such refs back and never sends them, so
+    this is the backstop for the CLI and a hand-rolled payload."""
     from moonglade.backup import PixAIError
-    cap = (VIDEO_REF_CAPS.get(str(model or "").strip()) or {}).get("videos")
-    n = len([v for v in (video_media_ids or []) if str(v).strip()])
-    if cap is not None and n > cap:
-        label = (VIDEO_MODELS.get(str(model).strip()) or {}).get("label") or model
+    caps = VIDEO_REF_CAPS.get(str(model or "").strip()) or {}
+    label = (VIDEO_MODELS.get(str(model or "").strip()) or {}).get("label") or model
+    for key, ids, noun in (("videos", video_media_ids, "video"),
+                           ("images", image_media_ids, "image"),
+                           ("audios", audio_media_ids, "audio")):
+        cap = caps.get(key)
+        n = len([v for v in (ids or []) if str(v).strip()])
+        if cap is None or n <= cap:
+            continue
         if cap == 0:
-            raise PixAIError("{} takes no video references -- remove the {} video "
+            raise PixAIError("{} takes no {} references -- remove the {} {} "
                              "reference{} (nothing was created or charged).".format(
-                                 label, n, "" if n == 1 else "s"))
-        raise PixAIError("{} takes at most {} video references, not {} -- remove {} "
-                         "(nothing was created or charged).".format(label, cap, n, n - cap))
+                                 label, noun, n, noun, "" if n == 1 else "s"))
+        raise PixAIError("{} takes at most {} {} references, not {} -- remove {} "
+                         "(nothing was created or charged).".format(label, cap, noun, n,
+                                                                    n - cap))
 
 
 def build_video_parameters(prompt, media_id, model=DEFAULT_VIDEO_MODEL, *,
@@ -799,52 +938,55 @@ REFVIDEO_MODEL_ID = "2003969750675682808"   # numeric model id for v4.0.1 refere
 
 
 def build_reference_video_parameters(prompt, image_media_ids=(), *, video_media_ids=(),
-                                     audio_media_ids=(), model="v4.0.1",
-                                     model_id=None, duration=5,
+                                     audio_media_ids=(), model="v4.0.1", duration=5,
                                      mode="professional", generate_audio=False,
                                      audio_language="english", is_private=False,
-                                     priority=1000, kaisuuken_id="", ratio="",
-                                     input_video_durations=None):
-    """Build createGenerationTask `parameters` for a REFERENCE video (multi-image / video /
-    audio reference). VERIFIED shape (2026-07-02) -- a top-level `referenceVideo` block,
-    NOT i2vPro. The prompt references inputs by position with @image1/@video1/@audio1
-    mentions. `duration` is an int here; channel maps to `isPrivate`. Builder spends nothing.
+                                     kaisuuken_id="", ratio="", input_video_durations=None,
+                                     recipe_ids=None):
+    """Build the internal P for a REFERENCE video (multi-image / video / audio reference): a
+    top-level `referenceVideo` block (VERIFIED 2026-07-02), NOT i2vPro. The prompt references
+    inputs by position with @image1/@video1/@audio1 mentions. `duration` is an int here.
+    Builder spends nothing.
 
-    `model_id` defaults to THIS model's own numeric id (video_model_id), and the key is
-    omitted when there is none -- the i2v builder's rule. It used to default to v4.0.1's id,
-    so a reference video on any other engine went out paired with a different model's id
-    (PROBE_2026-09-26 V02); a quote does not move with it (the three modelId variants of a
-    tbkv1.0.1 reference video all priced 63,000), but the free-card match keys on it.
+    3.24 (DESIGN_3.24 2.3, review 1): P is exactly the shape PixAI's site card-checks (`Oe`):
+    {referenceVideo, channel, kaisuukenId?, recipeIds?} plus the legacy isPrivate /
+    enablePreview / hidePrompts that to_wire("refvideo") drops. It carries NO `priority` and
+    NO `modelId`: the flat send (/v2/reference-video/create) has neither, so a P that kept them
+    would be quoted and card-checked as a job that is never sent. The door flattens P
+    (flatten_refvideo) as its final step.
 
-    `ratio` is sent only for the Tsubaki engines (VIDEO_RATIO_MODELS), one of VIDEO_RATIOS,
-    and omitted when empty or "adaptive" (PixAI's contract: omitted = adaptive = inferred
-    from the references). It is PROVEN only on the site's REST reference-video route; this
-    app submits `referenceVideo` over GraphQL, where acceptance is unobserved (probe capture
-    item). A refusal is not retried -- the spend path's single attempt stands.
+    `ratio` is sent only for an engine in VIDEO_MODEL_RATIOS, one of that engine's ratios, and
+    omitted when empty or "adaptive" (PixAI's contract: omitted = adaptive = inferred from the
+    references). `recipe_ids` (a template, 5.4) rides P's top level as given; the door holds
+    the one-recipe rule.
 
     `input_video_durations` is each reference video's length in seconds, in
     `referenceVideoMediaIds` order, or None/[] for the old empty list. The caller decides
     all-or-nothing (see input_video_durations()); this only sends what it is given, as
     positive floats. PixAI floors each entry and bills the output seconds PLUS the input
-    seconds; an empty list is priced as a flat 15 s of input in total."""
+    seconds; an empty list is priced as a flat 15 s of input in total. On V4.2 the two together
+    are capped (check_video_total)."""
     from moonglade.backup import PixAIError
     check_video_model_retired(model)
-    _check_video_ref_caps(model, video_media_ids)
+    _check_video_ref_caps(model, video_media_ids, image_media_ids, audio_media_ids)
+    durs = [float(d) for d in (input_video_durations or [])]
+    check_video_total(model, duration, durs, video_media_ids)
     rv = {
         "mode": mode,
         "model": model,
         "prompt": prompt or "",
         "duration": int(duration),
-        "inputVideoDurations": [float(d) for d in (input_video_durations or [])],
+        "inputVideoDurations": durs,
         "referenceAudioMediaIds": [str(m) for m in (audio_media_ids or [])],
         "referenceImageMediaIds": [str(m) for m in (image_media_ids or [])],
         "referenceVideoMediaIds": [str(m) for m in (video_media_ids or [])],
     }
     r = str(ratio or "").strip()
-    if r and str(model).strip() in VIDEO_RATIO_MODELS:
-        if r not in VIDEO_RATIOS:
-            raise PixAIError("aspect ratio {!r} is not one PixAI takes -- use one of {} "
-                             "(nothing was created or charged).".format(r, ", ".join(VIDEO_RATIOS)))
+    takes = VIDEO_MODEL_RATIOS.get(str(model).strip())
+    if r and takes:
+        if r not in takes:
+            raise PixAIError("aspect ratio {!r} is not one PixAI takes on this engine -- use one "
+                             "of {} (nothing was created or charged).".format(r, ", ".join(takes)))
         if r != "adaptive":
             rv["ratio"] = r
     # Audio only for models that take it -- the SAME table the i2v builder gates on, see
@@ -855,20 +997,16 @@ def build_reference_video_parameters(prompt, image_media_ids=(), *, video_media_
         rv["generateAudio"] = bool(generate_audio)
         rv["audioLanguage"] = audio_language
     params = {
-        "priority": int(priority),
         "referenceVideo": rv,
-        # New platform: top-level `channel` string replaces the boolean `isPrivate`; send
-        # both (server honors whichever) so privacy can't regress. Same switch as i2vPro.
         "channel": "private" if is_private else "normal",
         "isPrivate": bool(is_private),
         "enablePreview": True,
         "hidePrompts": False,
     }
-    _mid = str(video_model_id(model) if model_id is None else (model_id or ""))
-    if _mid:                                  # omit rather than send "" -- see docstring
-        params["modelId"] = _mid
     if kaisuuken_id:
         params["kaisuukenId"] = str(kaisuuken_id)
+    if recipe_ids:
+        params["recipeIds"] = [str(x) for x in recipe_ids]
     return params
 
 
@@ -959,17 +1097,6 @@ def make_video_duration_lookup(out_dir, db_path=None):
     return _lookup
 
 
-# Only the v4.0 family renders a 15-second clip. VIDEO_DURATIONS has carried the note
-# "15 is v4.0-only" since it was banked, but nothing enforced it, so a 15s request on any
-# other model went straight to PixAI, which refuses the mutation -- no task is created, so
-# nothing appears on the account and the client shows an instant unexplained decline. A rule
-# that lives only in a comment is not a rule.
-# The Tsubaki engines render 15 s too: both of the owner's tbkv tasks (2060014126868040808,
-# 2060390260986220957) are 15 s reference videos, and the tbkv panel offers 5/10/15
-# (PROBE_2026-09-26 V04 -- before this they silently snapped a 15 s request down to 10).
-VIDEO_15S_MODELS = ("v4.0", "v4.0.1", "tbkv1.0", "tbkv1.0.1")
-
-
 # PixAI rejects a video prompt over this with a raw GraphQL validation error
 # ("maxLength must NOT have more than 2000 characters") and no task is created. Measured
 # 2026-07-26: the owner's working submit on PixAI's own site carried 1986 characters, so the
@@ -1000,34 +1127,34 @@ VIDEO_PROMPT_MAXLEN = 2000
 #
 # An earlier cut of this guessed "v4.0 family only" and a pre-existing test caught it: v3.2 really
 # does carry audio. Hence the survey. Do not narrow this list without measuring the model first.
-VIDEO_AUDIO_MODELS = ("v3.2", "v4.0", "v4.0.1", "tbkv1.0", "tbkv1.0.1")
+# v4.2 / v4.2.1 (3.24): the site's V4.2 panel has audio language on and its send carries both
+# fields (PROBE_2026-12-11_v42-shapes 2-3); without them the per-second price changes.
+VIDEO_AUDIO_MODELS = ("v3.2", "v4.0", "v4.0.1", "tbkv1.0", "tbkv1.0.1", "v4.2", "v4.2.1")
 
 
 def _snap_video_duration(d, model=""):
-    """Snap a requested duration (seconds) to the nearest allowed PixAI video length.
-
-    `model` (optional) additionally enforces the engine's own rules: an engine listed in
-    VIDEO_MODEL_DURATIONS snaps to ITS set (6 -> 5 on a Tsubaki engine, whose panel and stored
-    schema have no 6), and 15 is VIDEO_15S_MODELS-only, so any other model snaps down to 10
-    rather than being sent a length PixAI will reject. Omitting `model` keeps the original
-    model-blind behavior exactly, which is what the CLI's own preview path and the pre-existing
-    tests pin."""
+    """The WEB road's length rule (3.2 "Snap or refuse"): snap a requested duration into the
+    engine's length table -- the nearest whole second inside a range, the nearest stop
+    otherwise -- and build_request writes the receipt when it moved. The CLI never snaps: it
+    refuses (check_video_duration). Without `model`, DEFAULT_VIDEO_MODEL's table."""
     try:
         d = float(d)
     except (TypeError, ValueError):
-        return 5
-    allowed = video_model_durations(model) if model else VIDEO_DURATIONS
-    snapped = min(allowed, key=lambda v: abs(v - d))
-    if snapped == 15 and model and str(model).strip() not in VIDEO_15S_MODELS:
-        return 10
-    return snapped
+        d = 5.0
+    if d != d:                                       # NaN
+        d = 5.0
+    rule = video_durations(model or DEFAULT_VIDEO_MODEL)
+    if "stops" in rule:
+        return min(rule["stops"], key=lambda v: (abs(v - d), v))
+    return int(min(max(int(round(d)), rule["lo"]), rule["hi"]))
 
 
 def build_shot_video_params(mode, prompt, image_ids=(), video_ids=(), audio_ids=(),
                             *, duration=5, generate_audio=False, model="",
                             audio_language="english", camera_movement="",
                             quality="professional", negative="", is_private=False,
-                            use_prompt_helper=False, input_video_durations=None, ratio=""):
+                            use_prompt_helper=False, input_video_durations=None, ratio="",
+                            recipe_ids=None):
     """PixAI video PROVIDER ADAPTER: map a Loom shot (mode + prompt + @-ordered ref
     media_ids) to createGenerationTask video params. This is the SEAM a future Seedance/
     other provider mirrors -- same shot spec in, provider-native params out. I2V/FLF ->
@@ -1047,10 +1174,11 @@ def build_shot_video_params(mode, prompt, image_ids=(), video_ids=(), audio_ids=
     engine that takes no video references refuses them here (build_reference_video_parameters)
     rather than sending them.
 
-    `ratio` (the Generate drawer's Tsubaki aspect-ratio picker, 2026-09-28) reaches only the
-    referenceVideo road, where build_reference_video_parameters sends it for a Tsubaki engine
-    and never as "adaptive"; an i2vPro shot has no such field and never carries it. The web
-    road writes the receipt when it cannot go out (build_request)."""
+    `ratio` (the Generate drawer's aspect-ratio picker) reaches only the referenceVideo road,
+    where build_reference_video_parameters sends it for an engine in VIDEO_MODEL_RATIOS and
+    never as "adaptive"; an i2vPro shot has no such field and never carries it. The web road
+    writes the receipt when it cannot go out (build_request). `recipe_ids` (a template) rides
+    only the referenceVideo road; an i2vPro shot asked to carry one is refused."""
     from moonglade.backup import PixAIError
     m = (mode or "R2V").upper()
     # Both submit shapes cap the prompt, under different field names
@@ -1067,7 +1195,10 @@ def build_shot_video_params(mode, prompt, image_ids=(), video_ids=(), audio_ids=
     mdl = (model or "").strip() or DEFAULT_VIDEO_MODEL
     dur = _snap_video_duration(duration, mdl)
     qual = (quality or "professional").strip() or "professional"
-    mid_num = video_model_id(mdl)                  # the REQUIRED numeric modelId for this model
+    mid_num = video_model_id(mdl)                  # the i2v card-match modelId for this model
+    if recipe_ids and ((m == "I2V" and imgs) or (m == "FLF" and len(imgs) >= 2)):
+        raise PixAIError("A template sends as a Multi-reference video, never as a First frame "
+                         "or First & last (nothing was created or charged).")
     if m == "I2V" and imgs:
         return build_video_parameters(prompt, imgs[0], model=mdl, duration=dur,
                                       mode=qual, generate_audio=generate_audio,
@@ -1089,9 +1220,8 @@ def build_shot_video_params(mode, prompt, image_ids=(), video_ids=(), audio_ids=
                                                  is_private=is_private,
                                                  generate_audio=generate_audio,
                                                  audio_language=audio_language,
-                                                 model_id=mid_num,
                                                  input_video_durations=input_video_durations,
-                                                 ratio=ratio)
+                                                 ratio=ratio, recipe_ids=recipe_ids)
     raise PixAIError("PixAI video needs a frame or a reference image/video for this shot "
                      "(mode {}) -- attach a cast image or an open frame.".format(m))
 
@@ -1280,21 +1410,19 @@ def _gen_video_parameters(args):
     """Build the i2v `parameters` from CLI/GUI args (thin wrapper over
     build_video_parameters). `--params-json` overrides everything.
 
-    Snaps --duration to PixAI's allowed lengths (5/6/10/15) before it reaches the
-    builder -- the same snap build_shot_video_params (the Loom/web adapter) already
-    applies, now made a CLI guarantee too rather than a Loom-only one (B9)."""
+    3.24 (DESIGN_3.24 3.2, "Snap or refuse"): --duration is a request, so a length the engine
+    does not take is REFUSED with the engine's range in the message, before any network call
+    (the web road snaps with a receipt instead)."""
     if getattr(args, "params_json", ""):
         return json.loads(args.params_json)
+    vmodel = (getattr(args, "video_model", "") or getattr(args, "model", "")
+              or DEFAULT_VIDEO_MODEL)
     return build_video_parameters(
         getattr(args, "prompt", "") or "",
         getattr(args, "image", "") or "",
-        model=(getattr(args, "video_model", "") or getattr(args, "model", "")
-               or DEFAULT_VIDEO_MODEL),
+        model=vmodel,
         tail_media_id=getattr(args, "tail", "") or "",
-        duration=_snap_video_duration(
-            getattr(args, "duration", 5) or 5,
-            (getattr(args, "video_model", "") or getattr(args, "model", "")
-             or DEFAULT_VIDEO_MODEL)),
+        duration=check_video_duration(vmodel, getattr(args, "duration", 5) or 5),
         mode=getattr(args, "vmode", None) or "professional",
         generate_audio=bool(getattr(args, "audio", False)),
         audio_language=getattr(args, "audio_language", None) or "english",
@@ -1963,12 +2091,48 @@ WIRE_SCHEMA = {
     "fix": {"mediaId": _SCALAR,
             "boxes": [{"x": _SCALAR, "y": _SCALAR, "width": _SCALAR, "height": _SCALAR,
                        "tag": _SCALAR}]},
+    # 3.24 (DESIGN_3.24 2.2): POST /v2/task/create with an i2vPro block, `{"parameters": P}`.
+    # The `ss` member of the create union, harvest 938fb68efeea BaseTaskSubmitForm-BYhygXK9.js
+    # (`ss` top level; `Qn` the i2vPro block), re-read in today's ImageToVideoForm-CvxDIR4c.js
+    # `pt`. controlMediaId, controlMediaType and callbackUrl are PixAI's and never built here,
+    # so they are refused like a misspelling.
+    "video": {"parameters": {
+        "width": _SCALAR, "height": _SCALAR, "priority": _SCALAR, "modelId": _SCALAR,
+        "sceneId": _SCALAR, "kaisuukenId": _SCALAR, "channel": _SCALAR, "lora": _RECORD,
+        "extra": {"naturalPrompts": _SCALAR, "referenceImagePrompts": _SCALAR},
+        "i2vPro": {"mode": _SCALAR, "model": _SCALAR, "mediaId": _SCALAR,
+                   "tailMediaId": _SCALAR, "prompts": _SCALAR, "duration": _SCALAR,
+                   "negativePrompts": _SCALAR, "cameraMovement": _SCALAR,
+                   "usePromptsHelper": _SCALAR, "generateAudio": _SCALAR,
+                   "audioLanguage": _SCALAR}}},
+    # 3.24 (DESIGN_3.24 1.2, 2.3): POST /v2/reference-video/create, the FLAT body. PixAI ships no
+    # input schema for this route (today or in 938fb68efeea), so this is exactly the key set
+    # PixAI's site sends (ImageToVideoForm-CvxDIR4c.js via create-DJnFmxa5.js `x`), not a schema
+    # (review 5). R2 compares the stored parameters.referenceVideo with the body key by key.
+    "refvideo": {"channel": _SCALAR, "model": _SCALAR, "mode": _SCALAR, "prompt": _SCALAR,
+                 "audioLanguage": _SCALAR, "referenceImageMediaIds": [_SCALAR],
+                 "referenceVideoMediaIds": [_SCALAR], "referenceAudioMediaIds": [_SCALAR],
+                 "generateAudio": _SCALAR, "duration": _SCALAR,
+                 "inputVideoDurations": [_SCALAR], "ratio": _SCALAR, "kaisuukenId": _SCALAR,
+                 "recipeIds": [_SCALAR]},
 }
+#: The door kinds whose body is a generation's parameters (the known-drop rule applies).
+WIRE_PARAM_KINDS = ("image", "edit", "video", "refvideo")
+#: The door kinds that carry a video block.
+VIDEO_KINDS = ("video", "refvideo")
+#: flatten_refvideo: the top-level keys of a reference-video P that reach the flat body, and
+#: the ones it drops by name (priority and modelId never reach the flat route; the legacy
+#: privacy/preview flags follow rest_wire's rule).
+REFVIDEO_TOP_KEYS = ("referenceVideo", "channel", "kaisuukenId", "recipeIds")
+REFVIDEO_DROPS = ("priority", "modelId", "isPrivate", "enablePreview", "hidePrompts")
 #: PixAI's `Es` guard: workflow and art-filter tasks are created through GraphQL, never here.
 WIRE_WORKFLOW_KEYS = ("workflow", "workflowId", "workflowName", "workflowVersionId", "inputs")
 #: What the REST create routes drop and the app may still build (the video and panelplugin
-#: builders): dropped by rest_wire, by name, never silently (DESIGN_3.22 2.4 rule 4).
+#: builders): dropped by rest_wire, by name, never silently (DESIGN_3.22 2.4 rule 4). On a
+#: reference video `priority` and `modelId` go too (WIRE_KNOWN_DROPS_REFVIDEO): the flat route
+#: has neither, so the P that is quoted and card-checked must not hold them (DESIGN_3.24 2.3).
 WIRE_KNOWN_DROPS = ("enablePreview", "hidePrompts", "isPrivate")
+WIRE_KNOWN_DROPS_REFVIDEO = WIRE_KNOWN_DROPS + ("priority", "modelId")
 _WIRE_ENUMS = {"channel": ("normal", "private"),                     # `Ne`
                "lane": ("normal", "infinite"),                       # `Xn`
                "watermark": ("pixai",)}
@@ -2007,11 +2171,12 @@ def rest_wire(kind, params):
     """The REST half of to_wire, for one door kind: a COPY of `params` with the known-drop
     list applied (pure). `isPrivate` follows one rule: with no `channel` it becomes the channel
     ("private" when true, else "normal"); when both are present and disagree the request is
-    refused; then it is dropped. `enablePreview` and `hidePrompts` are dropped. A kind whose
-    body is not a generation's parameters (scene, enhance, fix) comes back as a plain copy."""
+    refused; then it is dropped. `enablePreview` and `hidePrompts` are dropped, and on
+    `refvideo` `priority` and `modelId` too (DESIGN_3.24 2.3). A kind whose body is not a
+    generation's parameters (scene, enhance, fix) comes back as a plain copy."""
     import copy
     p = copy.deepcopy(params)
-    if kind not in ("image", "edit") or not isinstance(p, dict):
+    if kind not in WIRE_PARAM_KINDS or not isinstance(p, dict):
         return p
     if "isPrivate" in p:
         if not isinstance(p.get("isPrivate"), bool):
@@ -2022,48 +2187,110 @@ def rest_wire(kind, params):
         elif p.get("channel") != want:
             raise _wire_refusal("isPrivate and channel disagree")
         p.pop("isPrivate")
-    for k in ("enablePreview", "hidePrompts"):
+    drops = ("enablePreview", "hidePrompts") + (("priority", "modelId")
+                                                 if kind == "refvideo" else ())
+    for k in drops:
         p.pop(k, None)
     return p
 
 
 def wire_drops(kind, params):
     """The keys rest_wire drops from `params` for `kind`, by name -- for the Inspector's
-    request record. [] for a GraphQL kind, or when nothing is dropped. Pure."""
+    request record. [] when nothing is dropped. Pure."""
     from moonglade.gen_road import CREATE_ROAD
-    if CREATE_ROAD.get(kind) != "rest" or kind not in ("image", "edit") \
+    if CREATE_ROAD.get(kind) != "rest" or kind not in WIRE_PARAM_KINDS \
             or not isinstance(params, dict):
         return []
-    return [k for k in WIRE_KNOWN_DROPS if k in params]
+    names = WIRE_KNOWN_DROPS_REFVIDEO if kind == "refvideo" else WIRE_KNOWN_DROPS
+    return [k for k in names if k in params]
 
 
 def to_wire(kind, params):
-    """THE road-aware wire step (DESIGN_3.22 2.4 rule 2), pure. On a kind gen_road.CREATE_ROAD
-    sends over GraphQL it returns `params` itself, unchanged (the video and reference-video
-    bodies stay byte for byte what they were); on a REST kind it returns rest_wire's copy. It is
-    the last step of build_request, so the badge, the card check and the preview see the shape
-    the door will send; the door runs rest_wire again on the final object, and that is the run
-    that counts."""
+    """THE wire step (DESIGN_3.22 2.4 rule 2), pure: rest_wire's copy for a kind
+    gen_road.CREATE_ROAD sends on REST (every create kind since 3.24). It is the last step of
+    build_request and of each CLI runner's build, so the badge, the card check and the preview
+    see the shape the door will send; the door runs rest_wire again on the final object, and
+    that is the run that counts."""
     from moonglade.gen_road import CREATE_ROAD
     if CREATE_ROAD.get(kind) != "rest":
         return params
     return rest_wire(kind, params)
 
 
+def flatten_refvideo(params):
+    """THE door's final step for `refvideo` (DESIGN_3.24 2.3), pure: the internal, wrapped P
+    {referenceVideo, channel, kaisuukenId?, recipeIds?} -> the FLAT body PixAI's site sends to
+    /v2/reference-video/create: {**P["referenceVideo"], channel, kaisuukenId?, recipeIds?}.
+    Drops `priority`, `modelId`, `isPrivate` (after rest_wire's channel rule), `enablePreview`
+    and `hidePrompts`. Refuses (LocalRefusal) a P with no referenceVideo block, a top-level key
+    outside that list, a referenceVideo key the flat body does not hold, or a referenceVideo
+    key that collides with a top-level one. Nothing else is renamed, reordered or dropped."""
+    p = rest_wire("refvideo", params)
+    if not isinstance(p, dict) or not isinstance(p.get("referenceVideo"), dict):
+        raise _wire_refusal("a reference video needs its referenceVideo block")
+    for k in REFVIDEO_DROPS:
+        p.pop(k, None)
+    stray = [k for k in p if k not in REFVIDEO_TOP_KEYS]
+    if stray:
+        raise _wire_refusal("{} is not a field it takes".format(stray[0]))
+    rv = p["referenceVideo"]
+    flat_keys = WIRE_SCHEMA["refvideo"]
+    inner_only = [k for k in rv if k not in flat_keys or k in REFVIDEO_TOP_KEYS]
+    if inner_only:
+        raise _wire_refusal("referenceVideo.{} is not a field it takes".format(inner_only[0]))
+    out = dict(rv)
+    for k in REFVIDEO_TOP_KEYS[1:]:
+        if k in p:
+            out[k] = p[k]
+    return out
+
+
+def final_body(kind, params):
+    """The exact object the create door sends for `kind` (pure): rest_wire, then the
+    {"parameters": P} wrapper on /task/create kinds, or flatten_refvideo on `refvideo`. The
+    door, the preview and the observation step all read this one function."""
+    from moonglade.pixai_client import CREATE_WRAPPED_KINDS
+    if kind == "refvideo":
+        return flatten_refvideo(params)
+    inner = rest_wire(kind, params)
+    return {"parameters": inner} if kind in CREATE_WRAPPED_KINDS else inner
+
+
+def check_video_recipes(kind, params):
+    """The door's template rules (DESIGN_3.24 5.4, contract C5), for every sender: a recipe
+    rides only `refvideo`, at most one id, and only while pixai_client.VIDEO_RECIPES_READY.
+    "No owner reference video or audio beside a template" is build_request's (the door cannot
+    tell the recipe's own clip, which arrives via the template's fill, from the owner's).
+    `params` is the internal P (or the flat body). Raises LocalRefusal; returns None."""
+    from moonglade.backup import LocalRefusal
+    from moonglade import pixai_client as _pc
+    if not isinstance(params, dict) or "recipeIds" not in params:
+        return
+    if kind == "video":
+        raise LocalRefusal("A template sends as a Multi-reference video, never as a First frame "
+                           "or First & last. Nothing was sent.")
+    if kind != "refvideo":
+        return
+    if not _pc.VIDEO_RECIPES_READY:
+        raise LocalRefusal("Templates need an update before they can send. Nothing was sent.")
+    ids = params.get("recipeIds")
+    if not isinstance(ids, list) or len(ids) != 1 or not isinstance(ids[0], str) \
+            or not re.match(r"^[1-9][0-9]{0,19}$", ids[0]):
+        raise LocalRefusal("A video takes one template at a time, named by its recipe id. "
+                           "Nothing was sent.")
+
+
 def preview_wire(kind, params):
-    """The create door's final wire step, run on a PREVIEW (3.22 review F10): rest_wire, the
-    {"parameters": P} wrapper, one JSON round trip and check_wire -- exactly what
-    PixAIClient.create checks before it sends -- so a preview refuses what --confirm would
-    refuse (a --dump-params shape from before 3.22 with a top-level naturalPrompts, say),
-    instead of printing it as sendable. Sends nothing. A kind the create door does not carry
-    (video, reference video) is left alone. Raises LocalRefusal; returns None."""
+    """The create door's final wire step, run on a PREVIEW (3.22 review F10): final_body (the
+    known drops, the wrapper or the flatten), one JSON round trip and check_wire -- exactly
+    what PixAIClient.create checks before it sends -- so a preview refuses what --confirm
+    would refuse. Sends nothing. Raises LocalRefusal; returns the final body."""
     import json
     from moonglade.gen_road import CREATE_ROAD
-    from moonglade.pixai_client import CREATE_WRAPPED_KINDS
     if CREATE_ROAD.get(kind) != "rest":
-        return
-    inner = rest_wire(kind, params)
-    final = {"parameters": inner} if kind in CREATE_WRAPPED_KINDS else inner
+        return None
+    check_video_recipes(kind, params)
+    final = final_body(kind, params)
     try:
         final = json.loads(json.dumps(final, ensure_ascii=False))
     except (TypeError, ValueError):
@@ -2071,6 +2298,7 @@ def preview_wire(kind, params):
         raise LocalRefusal("This request holds a value that can't be sent as JSON, so "
                            "nothing was sent.")
     check_wire(kind, final)
+    return final
 
 
 def _wire_walk(spec, value, path, misses):
@@ -2111,7 +2339,7 @@ def check_wire(kind, body):
     Never strips. Returns None."""
     if kind not in WIRE_SCHEMA or not isinstance(body, dict):
         raise _wire_refusal("no wire schema for {!r}".format(str(kind)[:40]))
-    inner = body.get("parameters") if kind in ("image", "edit") else body
+    inner = body.get("parameters") if kind in ("image", "edit", "video") else body
     if not isinstance(inner, dict):
         raise _wire_refusal("no parameters")
     # The named refusals first, so the sentence says what is wrong, not only where.
@@ -2119,7 +2347,7 @@ def check_wire(kind, body):
         raise _wire_refusal("a free card never carries extra credits")
     if kind in ("scene", "enhance", "fix") and _wire_has_key(body, "kaisuukenId"):
         raise _wire_refusal("a free card never rides this kind")
-    if kind in ("image", "edit"):
+    if kind in ("image", "edit", "video", "refvideo"):
         hit = [k for k in WIRE_WORKFLOW_KEYS if k in inner]
         if hit:
             raise _wire_refusal("workflow tasks are not created on this route: " + hit[0])
@@ -2132,6 +2360,10 @@ def check_wire(kind, body):
             raise _wire_refusal("{} must be one of {}".format(k, "/".join(allowed)))
     if kind in ("image", "edit") and "modelStyle" in inner:
         _check_model_style(inner["modelStyle"])
+    if kind == "video":
+        _check_video_wire(inner)
+    elif kind == "refvideo":
+        _check_refvideo_wire(inner)
     mc = (inner.get("chat") or {}).get("modelConfig") if kind == "edit" else None
     if isinstance(mc, dict):
         fmt = mc.get("outputFormat")
@@ -2145,6 +2377,81 @@ def check_wire(kind, body):
                 raise _wire_refusal("{} goes only with a gif".format(key))
             if isinstance(v, bool) or not isinstance(v, int) or not lo <= v <= hi:
                 raise _wire_refusal("{} must be a whole number {}-{}".format(key, lo, hi))
+
+
+_I2V_DURATION_RE = re.compile(r"^[1-9][0-9]*$")
+
+
+def _wire_model(block):
+    m = block.get("model")
+    if not isinstance(m, str) or not m.strip():
+        raise _wire_refusal("a video needs its engine (model)")
+    return m.strip()
+
+
+def _wire_mode(block):
+    if block.get("mode") not in ("basic", "professional"):
+        # issue #6: an absent mode prices at PixAI's expensive default
+        raise _wire_refusal("mode must be basic or professional")
+
+
+def _check_video_wire(inner):
+    """The value rules for kind `video` (DESIGN_3.24 2.2): an i2vPro block, its mode, its
+    duration a digit string inside the engine's range."""
+    i2v = inner.get("i2vPro")
+    if not isinstance(i2v, dict):
+        raise _wire_refusal("a first-frame video needs its i2vPro block")
+    model = _wire_model(i2v)
+    _wire_mode(i2v)
+    d = i2v.get("duration")
+    if not isinstance(d, str) or not _I2V_DURATION_RE.match(d):
+        raise _wire_refusal("i2vPro.duration must be whole seconds, as text")
+    if not video_duration_ok(model, int(d)):
+        raise _wire_refusal("this engine takes {}, not {} s".format(
+            video_duration_words(model), d))
+
+
+def _check_refvideo_wire(body):
+    """The value rules for kind `refvideo` (DESIGN_3.24 2.3) on the FLAT body: mode; duration a
+    whole number inside the engine's range (and V4.2's input+output cap); ratio one of the
+    engine's; at most one recipe id, as digits; each media list within the engine's caps; the
+    input lengths positive numbers, one per reference video or none."""
+    model = _wire_model(body)
+    _wire_mode(body)
+    d = body.get("duration")
+    if isinstance(d, bool) or not isinstance(d, int) or not video_duration_ok(model, d):
+        raise _wire_refusal("this engine takes {}, not {!r}".format(
+            video_duration_words(model), d))
+    if "ratio" in body:
+        takes = VIDEO_MODEL_RATIOS.get(model) or ()
+        if body["ratio"] not in takes:
+            raise _wire_refusal("ratio {!r} is not one this engine takes".format(body["ratio"]))
+    if "recipeIds" in body:
+        ids = body["recipeIds"]
+        if not isinstance(ids, list) or len(ids) > 1 or any(
+                not isinstance(x, str) or not re.match(r"^[1-9][0-9]{0,19}$", x) for x in ids):
+            raise _wire_refusal("recipeIds holds at most one recipe id")
+    vids = body.get("referenceVideoMediaIds") or []
+    caps = VIDEO_REF_CAPS.get(model) or {}
+    for key, cap_key in (("referenceImageMediaIds", "images"),
+                         ("referenceVideoMediaIds", "videos"),
+                         ("referenceAudioMediaIds", "audios")):
+        cap = caps.get(cap_key)
+        if cap is not None and len(body.get(key) or []) > cap:
+            raise _wire_refusal("{} holds more than this engine takes ({})".format(key, cap))
+    durs = body.get("inputVideoDurations") or []
+    for x in durs:
+        if isinstance(x, bool) or not isinstance(x, (int, float)) or not x > 0:
+            raise _wire_refusal("inputVideoDurations must be positive numbers")
+    if durs and len(durs) != len(vids):
+        raise _wire_refusal("inputVideoDurations needs one length per reference video, or none")
+    cap = video_max_total(model)
+    if cap is not None and vids:
+        if not durs:
+            raise _wire_refusal("this engine counts reference video seconds, and a length is "
+                                "unknown")
+        if d > video_output_top(cap, durs):
+            raise _wire_refusal("reference video and output together pass {} s".format(cap))
 
 
 def _wire_has_key(value, key):

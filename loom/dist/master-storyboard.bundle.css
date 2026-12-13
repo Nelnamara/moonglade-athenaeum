@@ -4494,25 +4494,46 @@ button.mgspend {
 .gen-drawer .mgd-mchd {
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
 }
-.gen-drawer .mgd-mcseg {
-  flex: none;
-  padding: 2px;
+.gen-drawer .mgd-len {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
 }
-.gen-drawer .mgd-mcseg button {
-  flex: none;
-  padding: 3px 9px;
-  font-size: 10.5px;
+.gen-drawer .mgd-lenrange {
+  width: 220px;
+  max-width: 100%;
+  height: 28px;
+  margin: 0;
+  accent-color: var(--lavender,#b692e6);
 }
-.gen-drawer .mgd-mcseg .mgd-lenchip {
-  flex: none;
-  padding: 3px 9px;
-  font-size: 10.5px;
-  font-weight: 600;
-  border-radius: 7px;
-  cursor: default;
-  background: color-mix(in srgb, var(--lavender) 20%, transparent);
+.gen-drawer .mgd-lenrange:focus-visible {
+  outline: 2px solid var(--lavender,#b692e6);
+  outline-offset: 2px;
+}
+.gen-drawer .mgd-lenread {
+  font:
+    600 15px/1 ui-monospace,
+    Menlo,
+    monospace;
+  min-width: 48px;
+  text-align: right;
   color: var(--text,#d6d2e2);
+}
+.gen-drawer .mgd-rng {
+  font-size: 11.5px;
+  color: var(--overlay0,#6a6088);
+}
+@container (width < 721px) {
+  .gen-drawer .mgd-len {
+    width: 100%;
+  }
+  .gen-drawer .mgd-lenrange {
+    width: 100%;
+  }
 }
 .gen-drawer .mgd-mcards {
   display: flex;
@@ -4641,6 +4662,127 @@ button.mgspend {
 }
 .gen-drawer .mgd-mccover.ok {
   color: var(--emerald,#4fc99a);
+}
+.gen-drawer .mgd-mcprice {
+  color: var(--text,#d6d2e2);
+}
+.gen-drawer .mgd-mcprice.no {
+  color: var(--peach,#f9d38c);
+}
+.gen-drawer .mgd-mcard.lock {
+  opacity: .4;
+  cursor: not-allowed;
+}
+.gen-drawer .mgd-hd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.gen-drawer .mgd-shelf {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  padding-bottom: 4px;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+}
+.gen-drawer .mgd-tpl {
+  flex: none;
+  width: 118px;
+  scroll-snap-align: start;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 5px;
+  border-radius: 10px;
+  border: 1px solid var(--surface1,#3a3460);
+  background: color-mix(in srgb, var(--surface0) 40%, transparent);
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.gen-drawer .mgd-tpl.cur {
+  border-color: var(--accent,#b692e6);
+  background: color-mix(in srgb, var(--accent) 13%, transparent);
+}
+.gen-drawer .mgd-tpl:focus-visible {
+  outline: 2px solid var(--lavender,#b692e6);
+  outline-offset: 2px;
+}
+.gen-drawer .mgd-tplart {
+  display: block;
+  width: 100%;
+  height: 76px;
+  border-radius: 7px;
+  object-fit: cover;
+}
+.gen-drawer .mgd-tpl b {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--text,#d6d2e2);
+}
+.gen-drawer .mgd-tpl span {
+  font-size: 10.5px;
+  color: var(--overlay0,#6a6088);
+}
+.gen-drawer .mgd-applied {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--lavender) 45%, transparent);
+  background: color-mix(in srgb, var(--lavender) 10%, transparent);
+  font-size: 12.5px;
+  color: var(--text,#d6d2e2);
+}
+.gen-drawer .mgd-applied b {
+  font-weight: 650;
+}
+.gen-drawer .mgd-lockline {
+  font-size: 11.5px;
+  color: var(--peach,#f9d38c);
+}
+.gen-drawer .mgd-x {
+  margin-left: auto;
+  font: inherit;
+  font-size: 12px;
+  padding: 4px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--surface1,#3a3460);
+  background: transparent;
+  color: var(--subtext,#9a93ab);
+  cursor: pointer;
+}
+.gen-drawer .mgd-x:hover {
+  border-color: var(--lavender,#b692e6);
+  color: var(--text,#d6d2e2);
+}
+.gen-drawer .mgd-slot.fixed {
+  border-style: solid;
+  cursor: default;
+  background:
+    linear-gradient(
+      140deg,
+      #3d5f8a,
+      #1b1838);
+}
+.gen-drawer .mgd-slot.fixed .mgd-slotcap {
+  color: var(--text,#d6d2e2);
+}
+.gen-drawer .mgd-tplprompt {
+  color: var(--subtext,#9a93ab);
+  cursor: default;
+}
+.gen-drawer .mgd-sw.off {
+  opacity: .4;
+  cursor: not-allowed;
 }
 .gen-drawer .mgd-applyall {
   align-self: flex-end;

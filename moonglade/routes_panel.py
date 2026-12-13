@@ -12,6 +12,7 @@ sides holds the one same object. gallery's own names are imported inside the fun
 them, at call time, so a test's patch of moonglade.gallery still reaches the route.
 """
 import secrets
+import sys
 import threading
 import time
 
@@ -21,6 +22,7 @@ from moonglade import branding as _branding
 from moonglade import health as _health
 from moonglade import jobs as _jobs
 from moonglade import living as _living
+from moonglade import mac as _mac
 from moonglade import mirror as _mirror
 from moonglade import paths as _paths
 from moonglade import settings as _settings
@@ -152,7 +154,10 @@ def register(app, ctx):
         st = _fix_runner.start(items[:5000])
         if st is None:
             return jsonify({"error": "A fix is already running.", "busy": True}), 409
-        st["started"] = bool(st["running"])
+        # A run was started when it got a job id. Not `running`: on a fast machine the worker
+        # thread can finish a short run (a refusal, one small file) before start() reads its
+        # own status, and a finished run is still one that started (seen on an M-series Mac).
+        st["started"] = bool(st.get("job_id"))
         return jsonify(st)
 
     @app.route("/api/integrity/fix/status")
@@ -480,6 +485,9 @@ def register(app, ctx):
         want = str(body.get("path") or "").strip().strip('"')
         if not want:
             return jsonify({"error": "Enter a folder path."}), 200
+        if sys.platform != "win32" and _mac.looks_like_windows_path(want):
+            return jsonify({"error": "That's a Windows path, and this computer isn't running "
+                            "Windows. Enter the folder's path on this computer."}), 200
         try:
             target = Path(want).expanduser()
             # Stored absolute: the server's working directory is the launcher's folder, and

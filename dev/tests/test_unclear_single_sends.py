@@ -107,6 +107,7 @@ class _Req:
         self.parameters = {"modelId": V, "prompts": "a cat"}
         self.adjusted, self.note, self.media_id, self.boxes = [], "", None, None
         self.lora_version_ids, self.model_version_id = [], V
+        self.kind = ""
 
 
 @pytest.fixture
@@ -144,6 +145,12 @@ def _req_for(mode, payload):
     if mode == "enhance":
         # an enhance is the REST route's {enhanceType, mediaId} (3.22 S3-enhance)
         r.parameters = {"enhanceType": "background-remover", "mediaId": "1"}
+    if mode == "video":
+        # a First frame video rides the door as `video` since 3.24 (build_request records it)
+        r.kind = "video"
+        r.parameters = {"channel": "normal", "i2vPro": {
+            "model": "v4.0.1", "mediaId": "555", "prompts": "a cat", "mode": "professional",
+            "duration": "5", "usePromptsHelper": False}}
     if mode == "fix":
         r.parameters = {"mediaId": "700", "boxes": payload.get("boxes")}
         r.media_id, r.boxes = "700", payload.get("boxes")
@@ -343,29 +350,38 @@ def test_cli_send_once_passes_a_refusal_and_an_unreached_failure_through():
                             reached=lambda: False)
 
 
-def test_cli_create_once_reads_a_lost_answer_as_unclear_over_the_real_transport():
+_CLI_VIDEO_P = {"channel": "normal", "i2vPro": {
+    "model": "v4.0.1", "mediaId": "555", "prompts": "a cat", "mode": "professional",
+    "duration": "5"}}
+
+
+def test_cli_door_once_reads_a_lost_answer_as_unclear_over_the_real_transport(monkeypatch):
+    """The video runners' one create (the create door since 3.24; the GraphQL
+    _cli_create_once is gone): a lost answer and a 2xx without an id are unclear, after one
+    POST each."""
+    monkeypatch.setattr(core, "_create", _REAL_CREATE)          # conftest blocks it by default
     wire = Wire()
     wire.answer = requests.ReadTimeout("read timed out")
     with pytest.raises(gen_road_mod.SendOutcomeUnclear):
-        gen_road_mod._cli_create_once(pc.PixAIClient(wire), {"modelId": V})
-    assert len(wire.posts) == 1, "single attempt"
-    wire.answer = _Resp(200, {"data": {"createGenerationTask": None}})
+        gen_road_mod._cli_door_once(pc.PixAIClient(wire), "video", dict(_CLI_VIDEO_P))
+    assert len(wire.creates()) == 1, "single attempt"
+    wire.answer = _Resp(200, {})
     with pytest.raises(gen_road_mod.SendOutcomeUnclear):
-        gen_road_mod._cli_create_once(pc.PixAIClient(wire), {"modelId": V})
-    wire.answer = _created("t9")
-    assert gen_road_mod._cli_create_once(pc.PixAIClient(wire), {"modelId": V}) == "t9"
+        gen_road_mod._cli_door_once(pc.PixAIClient(wire), "video", dict(_CLI_VIDEO_P))
+    wire.answer = _Resp(200, {"id": "t9"})
+    assert gen_road_mod._cli_door_once(pc.PixAIClient(wire), "video", dict(_CLI_VIDEO_P)) == "t9"
+    assert len(wire.creates()) == 3
 
 
 @pytest.mark.parametrize("runner", ["run_generate_video", "run_reference_video", "run_edit_image"])
 def test_each_cli_runner_sends_through_the_unclear_wrapper(runner):
-    """Each of the three gql_mutate runners sends its one create through _cli_create_once,
-    and run_generate through _cli_send_once (source pin: the wrapper is what turns a lost
-    answer into the honest sentence)."""
+    """Each of the three runners sends its one create through _cli_door_once (the create door,
+    3.24 for the video runners), and run_generate through _cli_send_once (source pin: the
+    wrapper is what turns a lost answer into the honest sentence)."""
     import inspect
     src = inspect.getsource(getattr(gen_cli_mod, runner))        # the runners: gen_cli since 3.22
-    # the video runners keep _cli_create_once (GraphQL); the edit runner rides the create door
-    # through _cli_door_once since 3.22 S3-edit -- both turn a lost answer into the sentence
-    assert ("_cli_create_once(" in src or "_cli_door_once(" in src) and "gql_mutate(" not in src
+    assert "_cli_door_once(" in src and "gql_mutate(" not in src
+    assert "_cli_create_once" not in src
     assert "_cli_send_once(" in inspect.getsource(gen_cli_mod.run_generate)
 
 

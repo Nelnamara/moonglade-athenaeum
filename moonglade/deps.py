@@ -9,6 +9,8 @@ imports them (a test reads this file's imports and holds it to that).
   * install_command / manual_command / console_python   the pip command, for the launcher to
                         run and for a person to paste
   * install(path, log_path)   run it, with no window, and report what pip said
+  * venv_python() / externally_managed()   Moonglade's own Python environment (the .venv folder
+                        the Mac starter makes), and whether this Python refuses pip installs
 
 It judges presence only, never versions: a package that is installed but too old is the
 one-click update's business (moonglade.gallery's _pip_install), not a reason to stop a start.
@@ -18,8 +20,10 @@ import importlib.metadata
 import operator
 import os
 import re
+import shlex
 import subprocess
 import sys
+import sysconfig
 from pathlib import Path
 
 # The most pip may take before the launcher gives up on it.
@@ -30,6 +34,10 @@ TAIL_LINES = 15
 # Win32 CREATE_NO_WINDOW (what subprocess.CREATE_NO_WINDOW is on Windows only), so pip does not
 # flash a console under pythonw.
 _NO_WINDOW = 0x08000000 if os.name == "nt" else 0
+
+# Moonglade's own Python environment, beside the app. `Moonglade.command` makes it; the launcher
+# runs in it whenever it is there. Not used on Windows, where the packages go in the Python.
+VENV_DIRNAME = ".venv"
 
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 _URL = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://")
@@ -123,15 +131,40 @@ def console_python():
     return str(exe)
 
 
+def venv_python(app_root):
+    """The Python of the app's own environment (<app>/.venv), or "" when there is none: Windows,
+    no such folder, or one whose Python has gone (Homebrew replaced it)."""
+    if sys.platform == "win32":
+        return ""
+    exe = Path(app_root) / VENV_DIRNAME / "bin" / "python"
+    return str(exe) if exe.is_file() and os.access(str(exe), os.X_OK) else ""
+
+
+def in_venv():
+    """Is this Python already running inside a virtual environment?"""
+    return sys.prefix != sys.base_prefix
+
+
+def externally_managed():
+    """Does this Python refuse `pip install`? Homebrew's and most Linux systems' do (PEP 668: a
+    file named EXTERNALLY-MANAGED in the standard library's folder), outside an environment."""
+    if in_venv():
+        return False
+    return (Path(sysconfig.get_path("stdlib")) / "EXTERNALLY-MANAGED").is_file()
+
+
 def _quoted(word):
     """A word of a command as typed: in double quotes only when it holds a space."""
     return '"%s"' % word if " " in word else word
 
 
 def _paste(*words):
-    """A command a person can paste. With nothing to quote it is one line, which Command Prompt
-    and PowerShell both run. With a quoted word, PowerShell needs a leading "&" and Command
-    Prompt must not have one, so each gets its own labelled line."""
+    """A command a person can paste. On Windows, with nothing to quote it is one line, which
+    Command Prompt and PowerShell both run; with a quoted word, PowerShell needs a leading "&"
+    and Command Prompt must not have one, so each gets its own labelled line. Anywhere else it
+    is one line, quoted for the shell."""
+    if sys.platform != "win32":
+        return " ".join(shlex.quote(w) for w in words)
     typed = " ".join(_quoted(w) for w in words)
     if not any(" " in w for w in words):
         return typed
@@ -140,7 +173,15 @@ def _paste(*words):
 
 def manual_command(path):
     """The command (see _paste) a person can paste to install the packages by hand: this
-    Python, and the requirements file by its full path."""
+    Python, and the requirements file by its full path. A Python that refuses pip installs
+    (externally_managed) gets two lines instead: make the app's own environment, then install
+    into it. The launcher finds that environment by itself."""
+    if sys.platform != "win32" and externally_managed():
+        venv = Path(os.path.abspath(str(path))).parent / VENV_DIRNAME
+        return "\n".join((
+            _paste(console_python(), "-m", "venv", str(venv)),
+            _paste(str(venv / "bin" / "python"), "-m", "pip", "install", "-r",
+                   os.path.abspath(str(path)))))
     return _paste(console_python(), "-m", "pip", "install", "-r", os.path.abspath(str(path)))
 
 

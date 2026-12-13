@@ -613,7 +613,8 @@ def test_price_route_threads_negative_and_channel(tmp_path, monkeypatch, pixai):
     cli.post("/api/price", json={"mode": "I2V", "images": ["55"], "negative": "blurry",
                                  "is_private": True})
     assert seen["params"]["i2vPro"]["negativePrompts"] == "blurry"
-    assert seen["params"]["isPrivate"] is True
+    assert seen["params"]["channel"] == "private"           # isPrivate is a known drop (3.22)
+    assert "isPrivate" not in seen["params"]
 
 
 def _account_reads(pixai):

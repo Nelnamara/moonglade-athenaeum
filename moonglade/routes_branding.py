@@ -13,6 +13,7 @@ time, so a test's patch of moonglade.gallery still reaches the route.
 """
 import hmac
 import re
+import sys
 
 from flask import jsonify, request
 
@@ -273,6 +274,8 @@ def register(app, ctx):
             cfg = _branding.load_branding(out_dir)
             return jsonify(dict(_branding._branding_tuning(cfg),
                                 mark=cfg["mark"], anim=cfg["anim"],
+                                # the Desktop shortcut is a Windows .lnk
+                                launcher_shortcut=sys.platform == "win32",
                                 anims=_branding.MARK_ANIMS,
                                 marks=_branding.list_marks(out_dir, _branding._earned_achievement_ids(out_dir, db_path)),
                                 slots=_branding.branding_slots_payload(out_dir),
@@ -587,6 +590,8 @@ def register(app, ctx):
         the rest of the branding-writes group during the LAN-auth conversion
         pass (unlike GET/POST /api/branding just above, which only writes
         settings.json's branding picks -- ordinary app data, correctly broadened)."""
+        if sys.platform != "win32":
+            return jsonify({"error": "The Desktop shortcut is for Windows only."}), 400
         body = request.get_json(silent=True) or {}
         mark = str(body.get("mark") or _branding.load_branding(out_dir)["mark"])
         # Whitelist before anything touches the shell: only a known cut mark id

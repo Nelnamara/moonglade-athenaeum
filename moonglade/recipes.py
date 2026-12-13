@@ -166,6 +166,12 @@ def check_params(params):
     (review finding 1). Raises core.PixAIError; returns None."""
     if not isinstance(params, dict) or "recipeIds" not in params:
         return None
+    if "i2vPro" in params or "referenceVideo" in params:
+        # A video template (DESIGN_3.24 5.4): the door's rules, held here too as the web
+        # road's second check -- only on a reference video, one recipe, never on i2v.
+        from moonglade import gen_params as _gen_params
+        _gen_params.check_video_recipes("video" if "i2vPro" in params else "refvideo", params)
+        return None
     recipe_ids_from({"recipeIds": params.get("recipeIds")})
     why = _combination_problem(params)
     if why:

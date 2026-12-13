@@ -24,6 +24,14 @@ folder you point it at is a library from an older Moonglade, the next start brin
 older install is still using: update that install first, or stop it with **■ Stop** in its
 Control Panel (closing its browser tab doesn't stop it).
 
+**On a Mac the library can be on a network drive.** Connect the drive first, then pick the folder.
+Moonglade works from a copy of the catalog on the Mac, because reading it across a network is very
+slow, and saves your changes back to the library: shortly after you make them, every few minutes
+while a long job runs, and when it stops. Pictures and videos stay on the drive. If the drive drops
+or the Mac crashes, your changes are safe on the Mac and are saved next time. Use one computer at a
+time: if another one changed the library meanwhile, nothing is overwritten, and Moonglade asks at
+the next start which catalog to use and keeps the other.
+
 The gallery picks its folder in this order:
 
 1. `--out <folder>` on the command line — always wins, so a one-off launch or a second
