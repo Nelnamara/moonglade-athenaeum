@@ -8715,6 +8715,9 @@ def test_landscape_counts_the_side_safe_areas_once(phone_q_server, render_browse
         assert page.evaluate("getComputedStyle(document.querySelector('.glm-sheet')).paddingRight") == "13px"
         page.click(".glm-scrim", position={"x": 10, "y": 10})
         page.wait_for_selector(".glm-sheet", state="detached")
+        # The sheet's open and close make usePhoneLandscape re-read at TURN_SETTLE_MS (120/400/1000 ms);
+        # a re-read landing after the removal below puts the marker straight back. Let the last one pass.
+        page.wait_for_timeout(1100)
         # phase two: the marker is what does it
         page.evaluate("document.documentElement.removeAttribute('data-mg-sides-kept')")
         _settle(page)
