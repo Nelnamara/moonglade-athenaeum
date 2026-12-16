@@ -56,6 +56,13 @@
 .mgx-dock-host.closing .mgdock { visibility: visible; pointer-events: none;
   animation: mgDockOut .36s cubic-bezier(.4, 0, .2, 1) both; }
 
+/* Settings open: the scrim below already blurs the whole page, and a second, larger blur on top
+   of it had Chrome on a Mac redrawing two full blurs over a live grid (owner reports, 2026-11-19
+   and 2026-12-11: the gallery flickers now and then with the drawer open). The drawer is 93-97%
+   solid, so its own blur is all but invisible here: it goes while the scrim is up.
+   Not proven to be the flicker's cause: it is intermittent and was never caught on record. */
+.mgdock.expanded { -webkit-backdrop-filter: none; backdrop-filter: none; }
+
 .mgdock-glow { position: absolute; inset: 0; border-radius: 22px; pointer-events: none;
   background: radial-gradient(130% 80% at 50% 0%, rgba(100, 58, 172, .26) 0%, rgba(10, 8, 24, 0) 68%); }
 

@@ -755,6 +755,7 @@ def test_a_taken_port_under_the_launcher_points_at_settings_json_not_at_flags(mo
     """The launcher passes no flags, so "--port N" and "--allow-port-reuse" were advice nobody
     under it could follow; the way out is settings.json."""
     from moonglade import gallery as g
+    monkeypatch.setattr(sys, "platform", "win32")       # the one system that can share a port
     monkeypatch.setenv("MOONGLADE_SUPERVISED", "1")
     g._say_port_refused("other", 5000)
     err = capsys.readouterr().err
@@ -768,10 +769,12 @@ def test_a_taken_port_under_the_launcher_points_at_settings_json_not_at_flags(mo
 def test_a_port_that_cannot_be_opened_is_said_with_the_way_out(monkeypatch, capsys):
     from moonglade import gallery as g
     monkeypatch.setenv("MOONGLADE_SUPERVISED", "1")
-    g._say_port_unbindable(5000, OSError(10013, "access forbidden by its permissions"))
-    err = capsys.readouterr().err
-    assert "can't open port 5000" in err and str(paths.settings_path()) in err
-    assert "excludedportrange" in err
+    for system in ("win32", "darwin"):
+        monkeypatch.setattr(sys, "platform", system)
+        g._say_port_unbindable(5000, OSError(10013, "access forbidden by its permissions"))
+        err = capsys.readouterr().err
+        assert "can't open port 5000" in err and str(paths.settings_path()) in err
+        assert ("excludedportrange" in err) == (system == "win32")      # a Windows command
 
 
 def test_the_server_says_a_port_it_cannot_bind_instead_of_a_traceback(r, monkeypatch, capsys):
@@ -789,7 +792,7 @@ def test_the_server_says_a_port_it_cannot_bind_instead_of_a_traceback(r, monkeyp
     monkeypatch.setattr(sys, "argv", ["x"])
     assert g.main() == 2
     err = capsys.readouterr().err
-    assert "can't open port 5224" in err and "excludedportrange" in err
+    assert "can't open port 5224" in err and str(paths.settings_path()) in err
 
 
 def test_the_pack_builder_names_the_place_it_really_writes(r):

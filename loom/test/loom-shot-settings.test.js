@@ -17,7 +17,7 @@ import {
 } from "../src/loom-takes-core.js";
 import { edlPlan, CSV_HEADER } from "../src/loom-edl-core.js";
 import {
-  MODELS, DEFAULT_MODEL, MODEL_VMODES, SHOT_LABEL, DURATIONS, gatedShot,
+  MODELS, DEFAULT_MODEL, MODEL_VMODES, SHOT_LABEL, gatedShot,
 } from "../../gallery/src/gen/videoDrawerCore.js";
 
 /* ISSUE #90 -- THE SHOT KEEPS ITS ENGINE, CHANNEL AND HELPER (the pure half; SPEC_final 2026-10-26
@@ -348,7 +348,8 @@ describe("F. a new shot takes the settings of the one before it", () => {
     assert.deepEqual(inheritedShotSettings(undefined), {});
   });
   test("mode and duration are what the drawer shows for the previous shot (gated onto its engine)", () => {
-    assert.equal(inheritedShotSettings(card("p", { videoModel: "tbkv1.0", duration: 6 })).duration, 5, "Tsubaki has no 6 s");
+    assert.equal(inheritedShotSettings(card("p", { videoModel: "tbkv1.0", duration: 6 })).duration, 6, "Tsubaki takes 6 s since 3.24 (5-15)");
+    assert.equal(inheritedShotSettings(card("p", { videoModel: "tbkv1.0", duration: 20 })).duration, 15, "clamped to Tsubaki's 15");
     assert.equal(inheritedShotSettings(card("p", { videoModel: "v2.7", duration: 15 })).duration, 10, "a 10 s engine");
     assert.equal(inheritedShotSettings(card("p", { duration: 8 })).duration, gatedShot("i2v", 8, DEFAULT_MODEL).duration);
     assert.equal(inheritedShotSettings(card("p", { mode: "R2V", videoModel: "v3.2" })).mode, "FLF");
@@ -628,8 +629,8 @@ describe("J. Use these settings for every shot", () => {
 });
 
 describe("the gating rule the Loom uses is the drawer's own (the import is real, not a second roster)", () => {
-  test("every MODELS x mode x DURATIONS cell: shotModeOf agrees with gatedShot", () => {
-    for (const engine of ENGINES) for (const mode of ["I2V", "FLF", "R2V"]) for (const d of DURATIONS) {
+  test("every MODELS x mode x length cell: shotModeOf agrees with gatedShot", () => {
+    for (const engine of ENGINES) for (const mode of ["I2V", "FLF", "R2V"]) for (const d of [5, 6, 8, 10, 15, 30]) {
       assert.equal(drawerModeFor(shotModeOf({ mode, duration: d, videoModel: engine })), gatedShot(drawerModeFor(mode), d, engine).mode);
     }
   });

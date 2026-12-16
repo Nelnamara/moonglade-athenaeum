@@ -180,8 +180,8 @@ class TestPathTable:
         url, _b, _kw = _sent(s)
         assert url == core.REST_API_BASE + path
 
-    @pytest.mark.parametrize("kind", ["video", "refvideo", "/task/fixer/price", "", None,
-                                      "IMAGE", "image "])
+    @pytest.mark.parametrize("kind", ["/task/fixer/price", "/reference-video/create", "", None,
+                                      "IMAGE", "image ", "VIDEO", "ref_video"])
     def test_a_kind_outside_the_table_is_refused_with_nothing_sent(self, kind):
         client, s = _client()
         with pytest.raises(core.LocalRefusal):
@@ -190,6 +190,8 @@ class TestPathTable:
 
     def test_no_door_path_is_a_quote_route(self):
         assert pc.CREATE_PATHS == {"image": "/task/create", "edit": "/task/create",
+                                   "video": "/task/create",
+                                   "refvideo": "/reference-video/create",
                                    "scene": "/task/chat-editing-scene",
                                    "enhance": "/task/enhance", "fix": "/task/fixer"}
         assert not set(pc.CREATE_PATHS.values()) & pc.CREATE_QUOTE_PATHS

@@ -159,11 +159,22 @@ function toastTransitions(rows) {
   seeded = true;
 }
 
+/* One listener for the first REAL answer after a page load (a dropped read is not one, so it
+   waits for the next): main.jsx hands it to jobs.resume, which picks unfinished generations
+   back up. A hook rather than an import: jobs.js already imports this module. */
+let firstRows = null;
+export function onFirstRows(fn) { firstRows = fn; }
+
 export function refresh() {
   return apiGet("/api/jobs")
     .then((d) => {
       const rows = (d && d.jobs) || [];
       toastTransitions(rows);
+      if (firstRows && d && !d.error) {
+        const fn = firstRows;
+        firstRows = null;
+        fn(rows);
+      }
       // The release announcement rides this same poll -- it is the one server-truth channel
       // every open tab already runs, so the background update check reaches a person wherever
       // they are without a second loop. updateStore decides whether it is news; it announces

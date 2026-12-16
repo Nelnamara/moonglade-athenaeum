@@ -178,6 +178,35 @@ command line to use: your Python with `-m moonglade.mcp_server` (and `-P` before
 `python -m moonglade.gallery`, started in the program's folder, and the command line is
 `python /path/to/app/moonglade` followed by the same arguments.
 
+## On a Mac
+
+**"Moonglade.command" Not Opened.** macOS blocks a downloaded file it can't check. Open
+**System Settings > Privacy & Security**, scroll down to the line about `Moonglade.command` and
+click **Open Anyway**. Once is enough.
+
+**"Something else is listening on port 5000."** That is macOS's AirPlay Receiver. Moonglade uses
+5057 on a Mac unless a port is saved in `local/settings.json` (a copy from a PC can bring 5000
+along). Set `"port"` to 5057 there, or turn AirPlay Receiver off in **System Settings > General >
+AirDrop & Handoff**.
+
+**"That is a Windows path."** The saved library folder came from a PC. Open `local/settings.json`
+and set `library_dir` to the library's folder on this Mac, or delete that line to use
+`pixai_backup` beside the app.
+
+**The Mirror's Connect can't read the browser.** macOS can stop one app reading another's files.
+Use the **Connect from PixAI** bookmark, which doesn't need them.
+
+**`externally-managed-environment`.** That is Homebrew's Python refusing packages. Start Moonglade
+with `Moonglade.command`, which uses an environment of its own.
+
+**The Claude tools.** Install their package into Moonglade's environment, then register that Python
+by its full path (the folders here are examples):
+
+```bash
+.venv/bin/python -m pip install -r requirements-mcp.txt
+claude mcp add moonglade -e PYTHONPATH="/Users/you/Moonglade" -- "/Users/you/Moonglade/.venv/bin/python" -P -m moonglade.mcp_server
+```
+
 ## The gallery shows old behavior after I updated
 The Control Panel's one-click update restarts the server and reloads the tab for you. If you
 updated **by hand** with `git pull`, **restart the gallery server** so it loads the new code

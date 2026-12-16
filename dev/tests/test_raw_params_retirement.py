@@ -74,7 +74,9 @@ def test_another_engine_in_params_json_is_not_refused(no_network):
     """The check refuses only a retired engine: a v4.0.1 raw shape reaches the next step."""
     with pytest.raises(AssertionError, match="_preview_card_note was reached"):
         gen_cli_mod.run_generate_video(_args(no_network, image="1", confirm=False,
-                                      params_json=json.dumps({"i2vPro": {"model": "v4.0.1"}})))
+                                      params_json=json.dumps({"i2vPro": {
+                                          "model": "v4.0.1", "mediaId": "1", "prompts": "x",
+                                          "mode": "basic", "duration": "5"}})))
 
 
 def test_recovering_an_existing_task_is_not_refused(no_network, monkeypatch):

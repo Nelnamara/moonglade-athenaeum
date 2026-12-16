@@ -33,13 +33,16 @@ One page, plain language, for anyone deciding whether to hand this tool their Pi
   the time you send, nothing is sent and the app says the card is gone, so a send shown as free
   is never charged. A card is all or nothing: if PixAI answers that a job needs credits beyond
   what the card covers, the app adds none and does not send it again. The words "the free card
-  doesn't cover this" show only for an **image generation or an edit** (the Generate dock, a
-  `{a|b}` prompt and Upscale included): those go out on PixAI's own REST routes, where the app
-  can read the answer's code. **Video and reference video** (the Video tab and The Loom's
-  renders) go out on PixAI's GraphQL route, so there the line under the message is PixAI's
-  own wording, not those words, and it may not mention the card at all. Enhance, AI scenes and
-  Fix never use a free card.
-  **Either way the send is treated as one that "may have started"**, not as a proven refusal,
+  doesn't cover this" show when PixAI answers that a job needs credits beyond the card: an
+  image generation, an edit, a video or a reference video (the Generate dock, a `{a|b}` prompt,
+  Upscale, the Video tab, video templates and The Loom's renders included) all go out on PixAI's
+  own REST routes, where the app can read the answer's code. Enhance, AI scenes and Fix never
+  use a free card. **A video is sent once, never retried, and a refusal never spends.** A length
+  that does not fit the engine is shortened in the web app before it is priced, with a line on
+  the receipt (the command line refuses it instead), and a private send on an engine PixAI
+  offers no private mode for is refused before anything is sent. The Loom never uploads a
+  refused frame again and sends a second time.
+  **When the answer is lost, the send is treated as one that "may have started"**, not as a proven refusal,
   because that answer does not prove nothing was made. The app says "PixAI may have started
   this. It was not sent again; check the Activity tray (or pixai.art) before sending it
   again", and for the next 60 seconds the same request is refused before anything goes out

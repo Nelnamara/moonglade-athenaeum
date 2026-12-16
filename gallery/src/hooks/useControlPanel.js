@@ -59,7 +59,7 @@ import { clearPowerNote, notePower, powerToResume, readPowerNote } from "../lib/
 
 const POLL_MS = 1200;
 const PING_MS = 800;
-const PING_TRIES_MAX = 50;
+const PING_TRIES_MAX = 150;   // two minutes: stopping may first save a network library's catalog
 
 // Ported verbatim from ControlPanelOverlay.jsx's own DEDUP_STAGES -- the Tend section's
 // dedup pipeline order, shared so a second, drifting copy never has to exist.

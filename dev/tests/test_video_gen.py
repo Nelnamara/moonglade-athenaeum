@@ -76,17 +76,20 @@ def test_params_json_override():
     assert gen_params_mod._gen_video_parameters(a) == {"type": "x"}
 
 
-def test_gen_video_parameters_snaps_duration():
-    """B9: --generate-video's CLI builder must snap an out-of-range --duration to the
-    nearest allowed PixAI length (5/6/10/15), exactly like the Loom's
-    build_shot_video_params already does -- not submit it verbatim. 7 has no matching
-    allowed length; nearest is 6."""
+def test_gen_video_parameters_checks_duration():
+    """3.24 (DESIGN_3.24 3.2, "Snap or refuse"): --generate-video's --duration is a request.
+    Any whole second in the engine's range goes out as typed (7 on V4.0 Lite, once snapped to
+    6); one outside it is refused with the range named, before any network call."""
+    import pytest
     a = SimpleNamespace(prompt="p", image="55", tail="", duration=7,
                         model="", video_model="", vmode="basic", audio=False,
                         audio_language="english", negative="",
                         video_prompt_helper=False, params_json="")
     p = gen_params_mod._gen_video_parameters(a)
-    assert p["i2vPro"]["duration"] == "6"
+    assert p["i2vPro"]["duration"] == "7"
+    a.duration = 16
+    with pytest.raises(core.PixAIError, match="5-15 s"):
+        gen_params_mod._gen_video_parameters(a)
 
 
 def _video_args(tmp_path, **kw):
@@ -137,9 +140,10 @@ def test_shot_params_carry_correct_modelid():
         "I2V", "x", image_ids=["1"], model="v4.0.1")["modelId"] == "2003969750675682808"
     assert gen_params_mod.build_shot_video_params(
         "I2V", "x", image_ids=["1"], model="v4.0")["modelId"] == "2003968021137101826"
-    # R2V: the reference path no longer hardcodes the Lite id -- full V4.0 gets the full id.
-    assert gen_params_mod.build_shot_video_params(
-        "R2V", "@image1", image_ids=["1"], model="v4.0")["modelId"] == "2003968021137101826"
+    # R2V: 3.24 (DESIGN_3.24 2.3) -- the flat reference-video route takes no modelId, so the
+    # P that is quoted and card-checked carries none either.
+    assert "modelId" not in gen_params_mod.build_shot_video_params(
+        "R2V", "@image1", image_ids=["1"], model="v4.0")
 
 
 # ---- --dump-params: bank any submit shape off a recovered task ----
@@ -242,11 +246,9 @@ def test_build_reference_video_matches_real_submit():
     assert rv["referenceVideoMediaIds"] == [] and rv["referenceAudioMediaIds"] == []
     # New-gen platform: top-level `channel` string alongside legacy `isPrivate` (both sent).
     assert p["channel"] == "normal" and p["isPrivate"] is False and p["enablePreview"] is True
-    # Rewritten ON PURPOSE (SCOPE_2026-09-26 V2, "never another model's id"): the builder's
-    # modelId is now the model's OWN id (video_model_id), no longer a v4.0.1 default applied
-    # to every engine -- which is still exactly REFVIDEO_MODEL_ID for the v4.0.1 submit this
-    # test pins, so the default engine's wire is byte-identical.
-    assert p["modelId"] == gen_params_mod.video_model_id("v4.0.1") == gen_params_mod.REFVIDEO_MODEL_ID
+    # Rewritten ON PURPOSE (DESIGN_3.24 2.3, review 1): no priority and no modelId -- the flat
+    # route has neither, so a P that kept them would be priced as a job never sent.
+    assert "modelId" not in p and "priority" not in p
     assert "referenceVideo" in p and "i2vPro" not in p   # distinct from i2v
 
 
@@ -291,13 +293,15 @@ def test_reference_video_requires_a_ref(tmp_path):
         gen_cli_mod.run_reference_video(_refvid_args(tmp_path, ref_image=None))
 
 
-def test_reference_video_preview_snaps_duration(tmp_path, capsys):
-    """B9's twin on the reference-video CLI path: --duration 7 has no matching allowed
-    PixAI length (5/6/10/15) and must snap to the nearest (6), not submit verbatim --
-    the exact bug already fixed for the Loom's build_shot_video_params, now missing here."""
+def test_reference_video_preview_checks_duration(tmp_path, capsys):
+    """3.24: the reference-video CLI takes any whole second in the engine's range (7 on V4.0
+    Lite goes out as 7) and refuses one outside it before any network call."""
+    import pytest
     gen_cli_mod.run_reference_video(_refvid_args(tmp_path, duration=7))
     out = capsys.readouterr().out
-    assert '"duration": 6,' in out
+    assert '"duration": 7,' in out
+    with pytest.raises(core.PixAIError, match="5-15 s"):
+        gen_cli_mod.run_reference_video(_refvid_args(tmp_path, duration=16))
 
 
 def test_reference_video_builder_default_matches_i2v_sibling():
@@ -338,9 +342,11 @@ def test_reference_video_falls_back_to_5_not_15(tmp_path, capsys):
 # ---- shot -> video params (the PixAI provider adapter for the Loom) ----
 
 def test_snap_video_duration():
+    """The web road's snap (3.24): into the default engine's 5-15 s range, whole seconds."""
     assert gen_params_mod._snap_video_duration(4) == 5
-    assert gen_params_mod._snap_video_duration(12) == 10
+    assert gen_params_mod._snap_video_duration(12) == 12
     assert gen_params_mod._snap_video_duration(15) == 15
+    assert gen_params_mod._snap_video_duration(40) == 15
     assert gen_params_mod._snap_video_duration("bad") == 5
 
 
@@ -457,23 +463,13 @@ def test_download_video_task_with_poster_skips_ffmpeg(monkeypatch, tmp_path):
     assert (tmp_path / "gallery" / "thumbs" / "V2.jpg").exists()
 
 
-# ---- gallery references: catalog id first, upload only as the invalid_media_id fallback ----
+# ---- gallery references: the catalog id goes straight through, and is sent ONCE ----
 
-def test_gallery_catalog_ref_passes_through_then_uploads_on_invalid_media_id(tmp_path, monkeypatch, pixai):
-    """PRODUCTION BUG, 2026-07-20: every generation started from the gallery failed with
-    PixAI's invalid_media_id / invalid_reference_image_media_id and a full refund, while
-    the same thing from the Loom worked.
-
-    A media_id in our catalog identifies a generation OUTPUT, and PixAI will not accept
-    one as a generation INPUT. It is NOT expiry -- both a month-old and a same-day id
-    resolve fine through GET /v1/media -- it is media kind: readable is not usable-as-input.
-
-    The Loom escaped it by accident: it sends data: thumbnails, which the route already
-    uploaded, yielding an upload-kind id. The gallery sends bare catalog ids, so it could
-    never reach that branch.
-
-    Pins the fix: a catalog id whose file we hold on disk must be uploaded, and the
-    UPLOADED id is what reaches PixAI."""
+def test_gallery_catalog_ref_passes_through_and_a_refusal_is_never_re_sent(tmp_path, monkeypatch, pixai):
+    """i2v sends the catalog id itself (uploading a copy is what dragged frames through PixAI's
+    content scanner, 2026-07-26). 3.24 (DESIGN_3.24 2.5): the re-upload fallback that followed
+    an invalid_media_id refusal is gone -- the refusal comes back as it came, after exactly one
+    send, and nothing is uploaded."""
     from moonglade.gallery import create_app
     from moonglade.catalog import CATALOG_FIELDS, save_catalog
     from tests.conftest import login_test_client
@@ -485,39 +481,24 @@ def test_gallery_catalog_ref_passes_through_then_uploads_on_invalid_media_id(tmp
         "media_id": "733917871331404290", "filename": "2025-01/shot_733917871331404290.png",
         "created_at": "2026-06-18T05:24:56Z"}])
 
-    uploaded, submitted = [], {}
+    uploaded, calls = [], []
     monkeypatch.setattr(core, "upload_media",
                         lambda session, path, **k: uploaded.append(str(path)) or "999000111222")
-    monkeypatch.setattr(gen_road_mod, "submit_generation",
-                        lambda session, params, **_kw: submitted.update(params) or "task-1")
     monkeypatch.setattr(cards_mod, "_apply_kaisuuken", lambda *a, **k: None)
-
-    # UPDATED 2026-07-26. i2v now sends the catalog id FIRST, because uploading a copy is what
-    # drags the frame through PixAI's content scanner and got an NSFW 403 on work their own site
-    # accepts. The July behaviour is preserved as the FALLBACK, and that is what this now pins:
-    # when PixAI answers invalid_media_id, the route must upload and retry, exactly as before.
-    # Simulated by rejecting the first submit the way PixAI did in July.
-    calls = []
 
     def _submit(session, params, **_kw):
         calls.append(params.get("i2vPro", {}).get("mediaId"))
-        if len(calls) == 1:
-            raise core.graphql_error("invalid_media_id", code="BAD_REQUEST")
-        submitted.update(params)
-        return "task-1"
+        raise core.PixAIRestError("REST POST /task/create -> 400: invalid_media_id", status=400,
+                                  body={"code": "BAD_REQUEST", "message": "invalid_media_id"})
     monkeypatch.setattr(gen_road_mod, "submit_generation", _submit)
 
     cli = login_test_client(create_app(tmp_path))
     r = cli.post("/api/loom/generate", json={
         "mode": "I2V", "prompt": "test", "images": ["733917871331404290"], "duration": 5})
     assert r.status_code == 200, r.get_data(as_text=True)
-
-    assert calls[0] == "733917871331404290", "the catalog id must be TRIED first"
-    assert uploaded, "invalid_media_id did not trigger the upload fallback"
-    assert img.name in uploaded[0]
-    # After the fallback, the UPLOADED id is what reaches PixAI -- the July guarantee.
-    assert submitted["i2vPro"]["mediaId"] == "999000111222"
-    assert len(calls) == 2, "expected exactly one retry, not a loop"
+    assert calls == ["733917871331404290"], "the catalog id goes out once, and only once"
+    assert uploaded == [], "no automatic re-upload after a refusal (3.24)"
+    assert r.get_json().get("error")
 
 
 def test_gallery_r2v_catalog_ids_pass_through_without_upload(tmp_path, monkeypatch, pixai):
@@ -709,34 +690,23 @@ def test_local_audio_reference_is_refused_not_mislabelled():
 
 
 # ---------------------------------------------------------------------------
-# 15 seconds is v4.0-only -- a rule that used to live only in a comment
+# The per-engine length table (DESIGN_3.24 3.2) -- the web road snaps into it
 # ---------------------------------------------------------------------------
 
-def test_15s_snaps_down_for_models_that_cannot_render_it():
-    """VIDEO_DURATIONS has said "15 is v4.0-only" since it was banked, and nothing enforced it.
-
-    A 15s request on V3.0 Lite therefore went straight to PixAI, which refuses the mutation --
-    and because no task is created, nothing shows on the account and the client reports an
-    instant decline with no explanation. Found while diagnosing a V3.0 Lite failure on
-    2026-07-26 (which turned out to be a different cause; this one was sitting right beside it)."""
+def test_the_ten_second_engines_snap_down():
+    """V3.0 Lite takes 5 or 10; the read-only engines keep their old 5/6/10. A 15 s request
+    on any of them snaps down rather than going to PixAI as a length it refuses."""
     for model in ("v3.0.2", "v3.0", "v3.2", "v3.0.1", "v2.7"):
         assert gen_params_mod._snap_video_duration(15, model) == 10, model
-        assert gen_params_mod._snap_video_duration(14, model) == 10, model     # snaps to 15, then capped
+        assert gen_params_mod._snap_video_duration(14, model) == 10, model
 
 
-def test_15s_is_allowed_for_the_v4_family():
-    for model in gen_params_mod.VIDEO_15S_MODELS:
-        assert gen_params_mod._snap_video_duration(15, model) == 15, model
-    # Widened ON PURPOSE (SCOPE_2026-09-26 V3): both Tsubaki engines render 15 s -- the
-    # owner's two tbkv tasks are 15 s on the wire, and their panel offers 5/10/15.
-    assert set(gen_params_mod.VIDEO_15S_MODELS) == {"v4.0", "v4.0.1", "tbkv1.0", "tbkv1.0.1"}
-
-
-def test_snap_without_a_model_keeps_the_original_behaviour():
-    """The CLI preview path and the pre-existing tests call this model-blind. Adding the gate
-    must not change what they get -- the restriction only applies when a model is named."""
-    assert gen_params_mod._snap_video_duration(15) == 15
-    assert gen_params_mod._snap_video_duration(15, "") == 15
+def test_the_slider_engines_take_every_second():
+    for model, hi in (("v4.0", 15), ("v4.0.1", 15), ("tbkv1.0", 15), ("tbkv1.0.1", 15),
+                      ("v4.2", 30), ("v4.2.1", 30)):
+        assert gen_params_mod._snap_video_duration(hi, model) == hi, model
+        assert gen_params_mod._snap_video_duration(6, model) == 6, model
+        assert gen_params_mod._snap_video_duration(hi + 9, model) == hi, model
 
 
 def test_the_shot_builder_applies_the_gate():
@@ -845,7 +815,9 @@ def test_audio_fields_only_go_to_models_that_take_them():
     Widened ON PURPOSE (SCOPE_2026-09-26 V3): measured, not guessed -- both of the owner's
     tbkv tasks carry generateAudio true + audioLanguage english, and the tbkv panel has an
     audio language."""
-    assert set(gen_params_mod.VIDEO_AUDIO_MODELS) == {"v3.2", "v4.0", "v4.0.1", "tbkv1.0", "tbkv1.0.1"}
+    assert set(gen_params_mod.VIDEO_AUDIO_MODELS) == {"v3.2", "v4.0", "v4.0.1", "tbkv1.0", "tbkv1.0.1",
+                                                      # 3.24: the V4.2 panel has audio language
+                                                      "v4.2", "v4.2.1"}
 
     for model in gen_params_mod.VIDEO_AUDIO_MODELS:
         i2v = gen_params_mod.build_video_parameters("x", "1", model=model, generate_audio=True,
@@ -925,93 +897,6 @@ def test_mode_can_never_ride_absent_on_the_video_spend_path():
     for good in ("basic", "professional"):
         p = gen_params_mod.build_video_parameters("p", media_id="1", model="v4.0.1", mode=good)
         assert p["i2vPro"]["mode"] == good
-
-def test_r2v_invalid_reference_image_media_id_falls_back_to_upload(tmp_path, monkeypatch, pixai):
-    """R2V tries the catalog id FIRST (probe 2026-08-22); if PixAI answers with R2V's OWN error
-    name, invalid_reference_image_media_id, the route uploads and retries exactly once -- the
-    same insurance i2v has for invalid_media_id. Pins the R2V-specific error string, because the
-    fallback used to be gated to i2v only and would have re-raised this."""
-    from moonglade.gallery import create_app
-    from tests.conftest import login_test_client
-    mid = _seed_one(tmp_path)
-    calls, uploaded, submitted = [], [], {}
-    monkeypatch.setattr(core, "upload_media",
-                        lambda session, path, **k: uploaded.append(str(path)) or "999000111222")
-    monkeypatch.setattr(cards_mod, "_apply_kaisuuken", lambda *a, **k: None)
-
-    def _submit(session, params, **_kw):
-        calls.append(list(params.get("referenceVideo", {}).get("referenceImageMediaIds") or []))
-        if len(calls) == 1:
-            raise core.graphql_error("invalid_reference_image_media_id", code="BAD_REQUEST")
-        submitted.update(params)
-        return "task-r2v"
-    monkeypatch.setattr(gen_road_mod, "submit_generation", _submit)
-
-    cli = login_test_client(create_app(tmp_path))
-    r = cli.post("/api/loom/generate", json={
-        "mode": "R2V", "prompt": "x", "images": [mid], "duration": 5})
-    assert r.status_code == 200, r.get_data(as_text=True)
-    assert calls[0] == [mid], "the catalog id must be TRIED first"
-    assert uploaded, "invalid_reference_image_media_id did not trigger the upload fallback"
-    assert submitted["referenceVideo"]["referenceImageMediaIds"] == ["999000111222"]
-    assert len(calls) == 2, "expected exactly one retry, not a loop"
-
-def test_r2v_fallback_keeps_first_pass_uploads_for_mixed_shots(tmp_path, monkeypatch, pixai):
-    """A Loom R2V shot routinely mixes a catalog id with a data: thumbnail. On the fallback,
-    ONLY the catalog id is re-resolved through the upload path; the thumbnail keeps the id
-    its first-pass upload produced. The fallback used to re-run the RAW payload, throwing
-    the thumbnail upload away and sending the base64 blob as a media id (adversarial
-    review 2026-08-22)."""
-    import base64
-    from moonglade.gallery import create_app
-    from tests.conftest import login_test_client
-    mid = _seed_one(tmp_path)
-    thumb = "data:image/png;base64," + base64.b64encode(bytes([0x89,0x50,0x4E,0x47,0x0D,0x0A,0x1A,0x0A]) + b"" * 32).decode()
-    calls, submitted, n = [], {}, [0]
-    def _upload(session, path, **k):
-        n[0] += 1
-        return "UP%d" % n[0]
-    monkeypatch.setattr(core, "upload_media", _upload)
-    monkeypatch.setattr(cards_mod, "_apply_kaisuuken", lambda *a, **k: None)
-
-    def _submit(session, params, **_kw):
-        calls.append(list(params.get("referenceVideo", {}).get("referenceImageMediaIds") or []))
-        if len(calls) == 1:
-            raise core.graphql_error("invalid_reference_image_media_id", code="BAD_REQUEST")
-        submitted.update(params)
-        return "task-mixed"
-    monkeypatch.setattr(gen_road_mod, "submit_generation", _submit)
-
-    cli = login_test_client(create_app(tmp_path))
-    r = cli.post("/api/loom/generate", json={
-        "mode": "R2V", "prompt": "x", "images": [mid, thumb], "duration": 5})
-    assert r.status_code == 200, r.get_data(as_text=True)
-    assert calls[0] == [mid, "UP1"], "first pass: catalog id through, thumbnail uploaded"
-    second = calls[1]
-    assert second[0] == "UP2", "fallback must re-resolve the catalog id via upload"
-    assert second[1] == "UP1", "fallback must REUSE the thumbnail's first-pass upload"
-    assert not any(s.startswith("data:") for s in second), "raw base64 must never be sent as a media id"
-    assert len(calls) == 2
-
-
-def test_loom_generate_both_submits_rejected_is_exactly_two_posts_then_error(tmp_path, monkeypatch, pixai):
-    """The fallback is exactly-once: if the retry is ALSO rejected, the route stops at two
-    submits and reports the error -- never a loop. Spend guard."""
-    from moonglade.gallery import create_app
-    from tests.conftest import login_test_client
-    mid = _seed_one(tmp_path)
-    calls = []
-    monkeypatch.setattr(core, "upload_media", lambda session, path, **k: "999000111222")
-    monkeypatch.setattr(cards_mod, "_apply_kaisuuken", lambda *a, **k: None)
-    def _submit(session, params, **_kw):
-        calls.append(1)
-        raise core.graphql_error("invalid_reference_image_media_id", code="BAD_REQUEST")
-    monkeypatch.setattr(gen_road_mod, "submit_generation", _submit)
-    cli = login_test_client(create_app(tmp_path))
-    r = cli.post("/api/loom/generate", json={"mode": "R2V", "prompt": "x", "images": [mid], "duration": 5})
-    assert len(calls) == 2, "expected exactly two submits (try + one retry), got %d" % len(calls)
-    assert r.get_json().get("error"), "a double rejection must surface as an error"
-
 
 def test_loom_generate_lost_response_never_retries(tmp_path, monkeypatch, pixai):
     """THE double-spend guard. A lost response (read timeout / dropped connection / 502) is

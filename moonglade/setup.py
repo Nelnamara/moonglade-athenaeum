@@ -171,7 +171,10 @@ def prepare(kind, explicit_out=None, library_half=True):
     with _migrate.FolderLock(local, "the app folder") as install_lock:
         _check_settings()
         _migrate.migrate_install(report, lock=install_lock)
-        library = _settings.library_path(explicit_out)
+        try:
+            library = _settings.library_path(explicit_out)
+        except _settings.WrongSystemPath as e:
+            raise MoveStopped(str(e))
         moves = kind in MOVING_KINDS and not explicit_out
         if library_half and Path(library).is_dir():
             _migrate.prepare_library(library, report, moves=moves, named=bool(explicit_out))

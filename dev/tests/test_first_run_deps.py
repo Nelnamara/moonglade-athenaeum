@@ -173,6 +173,7 @@ _SPACED = os.path.join(_ROOT, "Moonglade Athenaeum")
 
 def test_the_command_a_person_pastes_is_one_line_when_nothing_needs_quotes(monkeypatch):
     """Command Prompt and PowerShell both run it as it stands."""
+    monkeypatch.setattr(sys, "platform", "win32")
     exe = os.path.join(_ROOT, "py", "python.exe")
     req = os.path.join(_ROOT, "requirements.txt")
     monkeypatch.setattr(sys, "executable", exe)
@@ -186,6 +187,7 @@ def test_the_requirements_file_is_given_by_its_full_path(monkeypatch):
 
 
 def test_a_path_with_a_space_is_quoted_and_each_shell_gets_its_own_line(monkeypatch):
+    monkeypatch.setattr(sys, "platform", "win32")
     exe = os.path.join(_ROOT, "py", "python.exe")
     req = os.path.join(_SPACED, "requirements.txt")             # an install in a folder with a space
     monkeypatch.setattr(sys, "executable", exe)
@@ -195,6 +197,7 @@ def test_a_path_with_a_space_is_quoted_and_each_shell_gets_its_own_line(monkeypa
 
 
 def test_a_python_in_a_folder_with_a_space_is_quoted_too(monkeypatch):
+    monkeypatch.setattr(sys, "platform", "win32")
     exe = os.path.join(_SPACED, "python.exe")
     req = os.path.join(_ROOT, "requirements.txt")
     monkeypatch.setattr(sys, "executable", exe)
@@ -460,7 +463,7 @@ def test_pip_failing_says_its_code_its_last_words_and_the_command_to_run(launch)
     stop = run.boxes[1].text
     assert stop.startswith("Moonglade couldn't get ready to start.\n\n")
     assert "Installing the packages didn't work (pip ended with code 1). " \
-        "The end of local\\logs\\serve.log says:\n\n" \
+        "The end of " + os.path.join("local", "logs", "serve.log") + " says:\n\n" \
         "ERROR: Could not find a version that satisfies flask\n\n" \
         "To install them by hand, run:\n" + deps.manual_command(paths.requirements_path()) in stop
 

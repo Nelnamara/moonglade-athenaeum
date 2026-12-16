@@ -1583,7 +1583,8 @@ def test_resolve_server_settings_precedence_and_bonjour_defaults(tmp_path):
 
     _store()
     assert g.resolve_server_settings(None, None) == {
-        "host": "127.0.0.1", "port": 5000, "bonjour_enabled": False, "bonjour_name": "Moonglade"}
+        "host": "127.0.0.1", "port": settings.DEFAULT_PORT, "bonjour_enabled": False,
+        "bonjour_name": "Moonglade"}
 
     _store(host="0.0.0.0", port=5757, bonjour={"enabled": True, "name": "The Library"})
     s = g.resolve_server_settings(None, None)
@@ -1596,7 +1597,7 @@ def test_resolve_server_settings_precedence_and_bonjour_defaults(tmp_path):
 
     # a junk stored port falls back to the default, never crashes
     _store(port="nope")
-    assert g.resolve_server_settings(None, None)["port"] == 5000
+    assert g.resolve_server_settings(None, None)["port"] == settings.DEFAULT_PORT
 
     # a non-bindable stored host falls back to the default (must not crash make_server)
     _store(host="not-a-host")

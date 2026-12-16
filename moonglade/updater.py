@@ -15,6 +15,7 @@ import sys
 import threading
 import time
 
+from moonglade import deps as _deps
 from moonglade import paths as _paths
 
 
@@ -318,7 +319,8 @@ def backup_catalog(db_path, keep=CATALOG_BACKUP_KEEP, now=None):
     final = db.with_name(CATALOG_BACKUP_PREFIX + stamp + ".db")
     tmp = final.with_name(final.name + ".partial")
     try:
-        src = sqlite3.connect(str(db))
+        from moonglade import catalog_work
+        src = sqlite3.connect(str(catalog_work.path_for(db)))
         try:
             dst = sqlite3.connect(str(tmp))
             try:
@@ -542,6 +544,14 @@ def run_update(restart_fn, tag, pip_fn=None, log_fn=None, backup_fn=None):
         rc, out = (pip_fn or _pip_install)()
         if rc != 0:
             msg = "dependency install failed:\n" + out[:600]
+            if "externally-managed-environment" in out:
+                msg = ("dependency install failed: this Python doesn't allow packages to be "
+                       "installed into it. " + (
+                           "Start Moonglade once with Moonglade.command (it makes Moonglade's own "
+                           "Python environment), then update again."
+                           if sys.platform == "darwin" else
+                           "Make Moonglade's own Python environment, start Moonglade again, then "
+                           "update:\n" + _deps.manual_command(_paths.requirements_path())))
             if old_head:
                 rrc, rout = _git(["reset", "--hard", old_head])
                 msg += ("\n\nRolled back to %s — this install is unchanged."

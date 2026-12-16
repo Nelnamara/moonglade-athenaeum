@@ -213,10 +213,16 @@ def server_notice(local=False):
     """The notice every open tab shows once per server start (the /api/jobs poll carries it;
     gallery/src/notify/serverNotice.js shows the corner toast), or None. Read only.
 
-    Today it is the one about things outside the app that still name its old files, and only
-    for a tab on this machine (`local`): the fix rewrites this machine's tasks, configs and
-    shortcuts, and its route is LOCALHOST. `fix` names the toast's button; the poll adds the
+    Two today: a network library's catalog that changes are not reaching (catalog_work), for
+    every tab; and things outside the app that still name its old files, only for a tab on this
+    machine (`local`): the fix rewrites this machine's tasks, configs and shortcuts, and its route is LOCALHOST. `fix` names the toast's button; the poll adds the
     session's CSRF token to it."""
+    # First, and for every tab: the owner's changes are not reaching the library.
+    from moonglade import catalog_work
+    said = catalog_work.notice()
+    if said:
+        return {"key": _SERVER_START + ":" + said[0] + str(len(said[1])),
+                "title": said[0], "msg": said[1]}
     items = _OUTSIDE.get("items")
     if not local or not items:
         return None
@@ -552,13 +558,14 @@ def create_app(out_dir: Path):
     from moonglade import routes_generate as _routes_generate
     from moonglade import routes_import as _routes_import
     from moonglade import routes_loom as _routes_loom
+    from moonglade import routes_video as _routes_video
     ctx = _SimpleNamespace(build_stamp=build_stamp, db_path=db_path, out_dir=out_dir,
                            thumb_dir=thumb_dir)
     for _family in (
             _routes_gate, _web_threads, _routes_panel, _routes_delete, _routes_recipes,
             _routes_library, _routes_account, _routes_community, _routes_train, _routes_ach,
             _routes_mirror, _routes_branding, _web_loom_store, _routes_generate, _routes_import,
-            _routes_loom):
+            _routes_loom, _routes_video):
         _family.register(app, ctx)
 
     # Flask's own `static` endpoint is the one route this module does not define,
@@ -582,6 +589,37 @@ def create_app(out_dir: Path):
 # The line the server prints (to serve.log, under the launcher) before a move's stop sentence:
 # the launcher shows the last such line when its server stops as it starts (S10).
 PREPARE_MARK = "[prepare] "
+
+
+def _ready_catalog(db_path):
+    """Have the catalog ready to open before anything reads it: for a library on a network
+    drive that makes this Mac's working copy (catalog_work). When another computer changed the
+    library while this Mac still had changes to save, the person chooses here which catalog to
+    use; the other is kept. Returns "" when ready, else the sentence to stop with."""
+    from moonglade import catalog_work, mac
+    try:
+        catalog_work.path_for(db_path)
+        return ""
+    except catalog_work.Conflict as e:
+        pick = mac.dialog(
+            "This library's catalog was changed by another computer, and this Mac has changes "
+            "that were never saved to it.\n\nChoose which catalog to use. The other one is kept "
+            "on this Mac, and no pictures are affected.",
+            ("Use the library's", "Use this Mac's", "Not now"))
+        use = {"Use this Mac's": "mac", "Use the library's": "library"}.get(pick)
+        if not use:
+            return str(e)
+        try:
+            kept = e.work.resolve(use)
+            print("The other catalog is kept here: {}".format(kept))
+            catalog_work.path_for(db_path)
+            return ""
+        except (OSError, catalog_work.CatalogWorkError) as again:
+            return str(again)
+    except (OSError, catalog_work.CatalogWorkError) as e:
+        return str(e)
+
+
 # How long a server must serve before its start counts as clean (S1).
 CLEAN_SERVE_S = 600.0
 
@@ -596,6 +634,19 @@ def _count_clean_start(prepared):
         pass
 
 
+def _find_the_port_help(owner, port):
+    """The lines that say how to find what holds `port`, for this system."""
+    if sys.platform == "win32":
+        return ("  Find it:  netstat -ano | findstr :{}      (then: taskkill /F /PID <pid>)\n"
+                .format(port))
+    said = ""
+    if sys.platform == "darwin" and owner != "moonglade" and port in (5000, 7000):
+        said = ("  On a Mac this is usually AirPlay Receiver. To turn it off: System Settings >\n"
+                "  General > AirDrop & Handoff > AirPlay Receiver.\n")
+    return said + ("  Find it:  lsof -nP -iTCP:{} -sTCP:LISTEN      (then: kill <pid>)\n"
+                   .format(port))
+
+
 def _say_port_refused(owner, port):
     who = ("another Moonglade server is ALREADY serving"
            if owner == "moonglade" else "something else is listening")
@@ -603,26 +654,26 @@ def _say_port_refused(owner, port):
     if owner == "moonglade":
         print("  Open the one that's already running:  http://localhost:{}/\n"
               .format(port), file=sys.stderr)
+    find = _find_the_port_help(owner, port)
+    windows = sys.platform == "win32"       # the only system that lets two servers share a port
     if _supervised():
         # Started by Moonglade Launcher, which passes no flags: the port and the switches are
         # in settings.json, and that is where the way out is.
         settings = _paths.settings_path()
-        print("  Find it:  netstat -ano | findstr :{}      (then: taskkill /F /PID <pid>)\n"
-              "  Or use a different port: set \"port\" to {} in {} (the launcher passes\n"
-              "  no flags), then start Moonglade again.\n"
-              "\n"
-              "  Starting anyway would bind a SECOND server to the same port -- Windows\n"
-              "  allows that -- and requests would land on either one at random. Add\n"
-              "  \"--allow-port-reuse\" to \"launch_args\" in the same file if you genuinely\n"
-              "  want that.\n".format(port, port + 1, settings), file=sys.stderr)
+        print(find + "  Or use a different port: set \"port\" to {} in {} (the launcher passes\n"
+              "  no flags), then start Moonglade again.\n".format(port + 1, settings),
+              file=sys.stderr)
+        if windows:
+            print("  Starting anyway would bind a SECOND server to the same port -- Windows\n"
+                  "  allows that -- and requests would land on either one at random. Add\n"
+                  "  \"--allow-port-reuse\" to \"launch_args\" in the same file if you genuinely\n"
+                  "  want that.\n", file=sys.stderr)
         return
-    print("  Find it:  netstat -ano | findstr :{}      (then: taskkill /F /PID <pid>)\n"
-          "  Or just use a different port:  --port {}\n"
-          "\n"
-          "  Starting anyway would bind a SECOND server to the same port -- Windows\n"
-          "  allows that -- and requests would land on either one at random. Pass\n"
-          "  --allow-port-reuse if you genuinely want that.\n".format(port, port + 1),
-          file=sys.stderr)
+    print(find + "  Or just use a different port:  --port {}\n".format(port + 1), file=sys.stderr)
+    if windows:
+        print("  Starting anyway would bind a SECOND server to the same port -- Windows\n"
+              "  allows that -- and requests would land on either one at random. Pass\n"
+              "  --allow-port-reuse if you genuinely want that.\n", file=sys.stderr)
 
 
 def _say_port_unbindable(port, err):
@@ -636,8 +687,10 @@ def _say_port_unbindable(port, err):
               file=sys.stderr)
     else:
         print("  Use a different port:  --port {}\n".format(port + 1), file=sys.stderr)
-    print("  On Windows a port can be held back by the system (an excluded range); list those\n"
-          "  with:  netsh int ipv4 show excludedportrange protocol=tcp\n", file=sys.stderr)
+    if sys.platform == "win32":
+        print("  On Windows a port can be held back by the system (an excluded range); list\n"
+              "  those with:  netsh int ipv4 show excludedportrange protocol=tcp\n",
+              file=sys.stderr)
 
 
 def _port_taken_early(args, planned):
@@ -718,7 +771,9 @@ def prepare_tls(host, https_everywhere, bonjour_name, hostname=None, lan_ip=None
             hostname = _socket.gethostname()
         ip = moonglade_bonjour.lan_ip() if lan_ip is None else lan_ip
         cert_p, key_p = _tls.ensure_certificate(
-            dns_names=[hostname, hostname + ".local",
+            # (a Mac's own host name already ends in .local)
+            dns_names=[hostname] + ([] if hostname.lower().endswith(".local")
+                                    else [hostname + ".local"]) + [
                        moonglade_bonjour.hostname_label(bonjour_name) + ".local"],
             ip_addresses=[ip or ""])
         ctx = _tls.server_context(cert_p, key_p)
@@ -828,6 +883,12 @@ def main():
             return 3
 
     db_path = out_dir / "catalog.db"
+
+    # A library on a network drive is worked on from a copy of its catalog (catalog_work).
+    stopped = _ready_catalog(db_path)
+    if stopped:
+        print("\n" + PREPARE_MARK + stopped + "\n", file=sys.stderr)
+        return 3
 
     # No catalog yet -> schema-init an empty db and boot; the setup wizard guides from
     # there. The legacy catalog.csv auto-seed was retired 2026-08-24 (#19).
@@ -1051,6 +1112,8 @@ def main():
             srv.server_close()
         except Exception:
             pass
+        from moonglade import catalog_work
+        catalog_work.finish()        # a network library gets the last changes before we go
     return _SERVER_CONTROL.get("exit_code", 0)
 
 

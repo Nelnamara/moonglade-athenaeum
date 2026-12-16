@@ -11,9 +11,11 @@ test's patch of backup's binding still reaches it. The no-window flag comes from
 which spells the same constant and imports only the standard library.
 """
 import os
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+from moonglade import mac as _mac
 from moonglade.deps import _NO_WINDOW
 
 # ===========================================================================
@@ -104,7 +106,12 @@ def _tool_path(name):
     paid a which() per file for a refresh nobody was waiting on."""
     if name not in _TOOL_PATHS:
         import shutil
-        _TOOL_PATHS[name] = shutil.which(name) or ""
+        found = shutil.which(name) or ""
+        if not found and sys.platform == "darwin":
+            # Started by double-click, not from a Terminal, the app's PATH holds only the
+            # system's own folders: look where Homebrew puts things too.
+            found = shutil.which(name, path=os.pathsep.join(_mac.TOOL_DIRS)) or ""
+        _TOOL_PATHS[name] = found
     return _TOOL_PATHS[name]
 
 

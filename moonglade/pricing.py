@@ -178,8 +178,15 @@ def _task_price_query(session, params):
     except PixAIError:
         return None
     q = {}
+    # A reference video (a template's included) is quoted WITHOUT its recipeIds: PixAI's own
+    # video form prices its form state `pe`, which has none, and adds recipeIds only to the
+    # card check's input (`Oe`) and the send (PROBE_2026-12-11_s0-reads). The card check and
+    # the send keep them; this query is the one place they are left out.
+    refvideo = isinstance(params.get("referenceVideo"), dict)
     for k, v in params.items():
         if v is None:
+            continue
+        if refvideo and k == "recipeIds":
             continue
         if k in _PRICE_NESTED:
             q[k] = json.dumps(v)          # requests URL-encodes the JSON string

@@ -119,14 +119,13 @@ def test_the_key_is_per_user_kind_and_payload():
 
 def test_the_request_record_names_the_road_the_kind_rides(monkeypatch):
     p = {"prompts": "a cat", "isPrivate": True}
-    monkeypatch.setitem(gen_road.CREATE_ROAD, "image", "graphql")
-    assert gen_road.request_record("image", p) == {
-        "operation": "createGenerationTask", "variables": {"parameters": p}}
-    monkeypatch.setitem(gen_road.CREATE_ROAD, "image", "rest")
+    # 3.24: there is no GraphQL create, so no record names createGenerationTask.
     rec = gen_road.request_record("image", p)
     assert rec["operation"] == "task.createTask"
     assert rec["route"] == "POST /v2/task/create"
     assert rec["dropped"] == ["isPrivate"]
     assert rec["variables"] == {"parameters": p}                # the Inspector's reader key
-    assert gen_road.request_record("video", {"i2vPro": {}})["operation"] == \
-        "createGenerationTask"
+    assert gen_road.request_record("video", {"i2vPro": {}})["operation"] == "task.createTask"
+    ref = gen_road.request_record("refvideo", {"referenceVideo": {}, "priority": 1000})
+    assert (ref["operation"], ref["route"], ref["dropped"]) == (
+        "referenceVideo.create", "POST /v2/reference-video/create", ["priority"])

@@ -32,6 +32,7 @@ import webbrowser
 import pytest
 
 from moonglade import deps, paths
+from moonglade import settings as settings_mod
 from tests.conftest import REPO_ROOT
 
 LAUNCHER = REPO_ROOT / "Moonglade Launcher.pyw"
@@ -133,7 +134,7 @@ def test_a_running_server_on_the_port_means_open_the_browser_and_bow_out(launch)
 
 def test_with_no_port_stored_it_probes_the_default(launch):
     run = launch(codes=[0])
-    assert run.probed == ["http://localhost:5000/api/ping"]
+    assert run.probed == ["http://localhost:%d/api/ping" % settings_mod.DEFAULT_PORT]
 
 
 def test_an_older_installs_serve_txt_and_config_port_reach_it_through_the_move(launch):

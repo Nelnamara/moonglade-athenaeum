@@ -136,13 +136,18 @@ def test_generating_wiki_documents_the_video_model_roster_and_duration_gating():
     was never mentioned anywhere user-facing, two models (V3.0 Flash, V2.7) that no free
     card ever covers, and per-model gating of which Shot modes are offered."""
     gen = _read("wiki/Generating.md")
-    for label in ("V4.0 Preview", "V4.0 Lite Preview", "V3.2", "V3.0 Lite",
-                  "V3.0 (High Consistency)", "V3.0 Flash", "V2.7"):
+    # 3.24: the picker offers exactly gen_params.VIDEO_PICKER_ENGINES, every length is a range
+    # in whole seconds (6 s included), and the engines PixAI dropped are named as no longer offered.
+    for label in ("V4.2", "V4.2 Lite", "V4.0 Preview", "V4.0 Lite Preview", "Tsubaki Video",
+                  "Tsubaki Video Flash", "V3.0 Lite"):
         assert label in gen, "video model roster doc is missing {}".format(label)
-    assert re.search(r"\b6\b.*second|duration.*\b6\b|5,\s*6,\s*10", gen, re.I), (
-        "the real 6-second duration option is still never mentioned")
+    assert re.search(r"5\s*[-–]\s*30\s*s", gen) and re.search(r"5\s*[-–]\s*15\s*s", gen), (
+        "the V4.2 and V4.0/Tsubaki length ranges are not documented")
+    assert re.search(r"No longer offered", gen) and all(
+        old in gen for old in ("V3.2", "V3.0 Flash", "V2.7")), (
+        "the engines PixAI dropped are not named as no longer offered")
     assert re.search(r"no card", gen, re.I), (
-        "doesn't document that V3.0 Flash/V2.7 are never covered by a free card")
+        "doesn't document that an engine no card covers reads \"no card\"")
     assert re.search(r"Multi-Reference|R2V", gen), (
         "doesn't document that Multi-Reference/R2V is gated to the V4.0 pair only")
 

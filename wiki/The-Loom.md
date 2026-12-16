@@ -142,7 +142,7 @@ shot, prices or renders anything.
 There is no text-only mode: these video models need an input frame or reference, so every
 shot needs one.
 
-**Not every model offers all four.** Multi-Reference (R2V) only works on the V4.0 pair;
+**Not every model offers all four.** Multi-Reference (R2V) works on the V4.2 pair, the V4.0 pair and the Tsubaki pair;
 V3.0 Flash and V2.7 only ever offer First Frame (I2V) — the Generate drawer hides the
 modes a selected model doesn't support. See [Generating](Generating#video-models-and-shot-mode-gating)
 for the full per-model breakdown (durations, free-card eligibility, mode support).
@@ -277,6 +277,10 @@ the Generate drawer's **Video** tab, and press **Generate video**. What happens:
 
 1. The shot's cast and frames upload in `@tag` order (uploads are free).
 2. The assembled shot text becomes the prompt; the shot's own [engine and mode](#a-shots-own-settings) pick how it is sent.
+   A shot's length is the Length slider's, in whole seconds, within what its engine takes (5 to 30 on
+   V4.2 and V4.2 Lite, where reference clips count against the 30). A length that does not fit is
+   shortened before the price is shown, and the receipt says so. A shot can also start from a
+   **video template**, from the Video tab's shelf, exactly as in the Generate drawer.
 3. The card shows **wip → done** as the task runs. If a render goes quiet, the badge pauses
    and you can click it to check again.
 4. The finished mp4 downloads and is cataloged into your gallery like any other generation,
@@ -300,7 +304,7 @@ second line reads "Free · uses N cards", and if you hold fewer than the shot ne
 used, the shot costs the full credit price, and it says so before you press Generate — which,
 matching the website, still spends if you do. Every send button in the Loom carries its price
 that way and stays dim until it has one; the Video tab's model cards show each engine's price
-for the shot's picture at 5, 10 and 15 seconds. See [Generating → Free cards and videos](Generating#free-cards-and-videos).
+for the shot's picture at 5, 10 and 15 seconds (and 30 on V4.2). See [Generating → Free cards and videos](Generating#free-cards-and-videos).
 
 Other controls in the top bar:
 
@@ -362,6 +366,8 @@ selected shot at once, pictures included. You do not need to click a video-type 
   Multi-Reference shots with more reference videos than the new engine takes. It
   never touches a shot's type, length, frames or references, and it sends and prices nothing. The
   estimate updates by itself.
+- **The Loom does not upload a frame again by itself.** If PixAI refuses a frame, the shot says so
+  and nothing more is sent; press Render again once you have dealt with the frame.
 - The question before a paid render names the engine, and **Generate all** lists the engines
   (with how many shots use each) when they differ. If a shot's engine, channel or helper changes
   after you confirm a batch, that shot is refused rather than sent as something you didn't

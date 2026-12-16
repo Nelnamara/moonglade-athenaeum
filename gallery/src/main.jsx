@@ -82,7 +82,8 @@ const boot = window.MG_BOOT || {};
 // JobsCard/Ach compat surface and starts the background singletons; <NotifyRoot/> portals the
 // visible UI to document.body. The engines live outside the React tree on purpose (a paid
 // generation's poll loop must survive any view unmounting) -- see gallery/src/notify/.
-if (boot.authenticated !== false) installNotify();
+// resumeJobs: a reload picks up the generations still running (notify/resumeJobs.js).
+if (boot.authenticated !== false) installNotify({ resumeJobs: true });
 
 /* THE CROSSING'S MEMORY, library side (owner call 2, 2026-09-06 -- see lib/loomCrossing.js
    for why this is a stored snapshot and not a `?from=` parameter).

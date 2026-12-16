@@ -625,7 +625,9 @@ def test_run_cards_explains_multi_ticket_videos(monkeypatch, capsys, pixai):
          "template_id": "t3", "expires": "2026-09-01T00:00:00Z"}])
     account_api_mod.run_cards(SimpleNamespace(token=None))
     out = capsys.readouterr().out
-    assert "15s clip needs 3" in out and "FULL credit price" in out
+    # DESIGN_3.24 6: no per-second ticket rule; PixAI's card check says how many a clip takes
+    assert "PixAI decides how many tickets a clip" in out and "FULL credit price" in out
+    assert "15s clip needs 3" not in out
 
 
 # ---- 2026-08-16 xhigh review of the #15 branch: the four Python spend-path fixes ----

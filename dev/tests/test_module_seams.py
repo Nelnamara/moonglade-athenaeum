@@ -266,15 +266,15 @@ SEAMS = {
         "_coerce_priority", "PALETTE_GROUPS", "PALETTE_MAX_COLORS", "PALETTE_NAME_MAX",
         "PALETTE_NAME_DEFAULT", "_PALETTE_HEX_RE", "_palette_ratio", "_palette_group_colors",
         "clean_color_palette", "color_palette_presets", "_gen_parameters", "DEFAULT_VIDEO_MODEL",
-        "VIDEO_CAMERA_MOVES", "VIDEO_AUDIO_LANGS", "VIDEO_DURATIONS", "VIDEO_MODELS",
+        "VIDEO_CAMERA_MOVES", "VIDEO_AUDIO_LANGS", "VIDEO_MODELS",
         "VIDEO_MODEL_RETIRED", "_video_clock", "video_model_retired", "check_video_model_retired",
         "_params_video_models", "check_params_retired", "video_model_id", "_video_model_id_fits",
-        "VIDEO_CHANNELS", "TSUBAKI_VIDEO_MODELS", "VIDEO_MODEL_DURATIONS",
+        "VIDEO_CHANNELS", "TSUBAKI_VIDEO_MODELS",
         "VIDEO_NO_NEGATIVE_MODELS", "VIDEO_NO_CAMERA_MODELS", "VIDEO_REF_CAPS",
         "VIDEO_RATIO_MODELS", "VIDEO_RATIOS", "VIDEO_I2V_NO_MODELID_MODELS",
-        "video_model_durations", "_check_video_ref_caps", "build_video_parameters",
+        "_check_video_ref_caps", "build_video_parameters",
         "REFVIDEO_MODEL_ID", "build_reference_video_parameters", "input_video_durations",
-        "INPUT_VIDEO_UNKNOWN_WHY", "make_video_duration_lookup", "VIDEO_15S_MODELS",
+        "INPUT_VIDEO_UNKNOWN_WHY", "make_video_duration_lookup",
         "VIDEO_PROMPT_MAXLEN", "VIDEO_AUDIO_MODELS", "_snap_video_duration",
         "build_shot_video_params", "build_panelplugin_parameters", "BRIDGE_ENHANCE_PRESETS",
         "ENHANCE_EMOTION_WORKFLOW", "ENHANCE_EMOTION_ARG", "ENHANCE_EMOTION_PROMPTS",
@@ -284,7 +284,7 @@ SEAMS = {
         "clamp_edit_config", "_is_local_source", "build_chat_edit_parameters",
         "_edit_config_from_args", "clean_fix_boxes", "FIX_ONE_KIND", "build_fixer_body"]},
     "moonglade.gen_road": {"from": "moonglade.backup", "names": [
-        "_GEN_MUTATION", "priority_for_submit", "_is_turbo_refusal", "_SCENE_LIST_Q",
+        "priority_for_submit", "_is_turbo_refusal", "_SCENE_LIST_Q",
         "_SCENE_SUBMIT_M", "chat_editing_scenes", "submit_scene", "UNLIMITED_LANE",
         "UNLIMITED_VERSIONS", "TSUBAKI3_MODEL_ID", "TSUBAKI3_VERSION_ID", "_UNLIMITED_CACHE_TTL",
         "_UNLIMITED_FAIL_TTL", "_unlimited_cache", "UNLIMITED_BUSY", "_UNLIMITED_REFUSED",
@@ -303,7 +303,7 @@ SEAMS = {
         "PIXAI_REJECTED_CODES", "DEFINITE_CODES", "TRAINING_CODES", "ANY_PIXAI_CODE",
         "_UNKNOWN_OUTCOME_STATUSES", "classify_outcome", "_GRAPHQL_NUMERIC_CODES",
         "graphql_error_code", "outcome_reason", "definite_refusal", "send_outcome", "CLI_UNCLEAR",
-        "SendOutcomeUnclear", "_cli_send_once", "_cli_create_once"]},
+        "SendOutcomeUnclear", "_cli_send_once"]},
     "moonglade.gen_cli": {"from": "moonglade.backup", "names": [
         "_maybe_dump_params", "_outputs_or_raise", "_print_gate_receipt", "run_generate",
         "_video_row_model", "_download_video_task", "_task_image_media", "_task_detail_query",
@@ -388,6 +388,9 @@ SEAMS = {
     # from PixAI window and its token), the same way: one register(app, ctx), and no gallery
     # attribute moved (the sign-in and its renewal stay in moonglade.mirror).
     "moonglade.routes_mirror": {"from": "moonglade.gallery", "names": []},
+    # 3.24: the read-only video catalog routes (/api/video/catalog, the template art), a new
+    # module rather than a move: one register(app, ctx), no gallery attribute moved.
+    "moonglade.routes_video": {"from": "moonglade.gallery", "names": []},
     # Split phase 4: the branding routes (the public branding art, badge thumbnails, feat masks
     # and the branding panel's API), the same way: one register(app, ctx), and no gallery
     # attribute moved.
@@ -1398,6 +1401,9 @@ SOURCE_READERS_REVIEWED = {
     ('tests/test_training_advanced.py', 'moonglade.gen_cli'),
     ('tests/test_training_parity.py', 'moonglade.gen_cli'),
     ('tests/test_unclear_single_sends.py', 'moonglade.gen_cli'),
+    # 3.24: its video P names an i2vPro "duration" key -- a dict key, not media_tools.duration;
+    # what it reads of backup's source is the CLI runners' and main()'s, unchanged by that move
+    ('tests/test_unclear_single_sends.py', 'moonglade.media_tools'),
     ('tests/test_video_tsubaki.py', 'moonglade.gen_cli'),
     ('tests/test_web_auth.py', 'moonglade.gen_cli'),
     # 3.22 phase 5, training: no reader reads text that left backup.py. test_training_advanced,
@@ -1837,6 +1843,23 @@ SOURCE_READERS_REVIEWED = {
         "tests/test_settings_store.py", "tests/test_setup_prepare.py",
         "tests/test_task_model_detail_document.py", "tests/test_telemetry.py",
         "tools/export_design_kit.py")),
+    # 3.24: moonglade.routes_video is a NEW module (the video catalog routes), not a move: no
+    # name left gallery, so every reader of gallery's source still finds what it reads there.
+    *((_r, "moonglade.routes_video") for _r in (
+        "tests/test_app_paths.py", "tests/test_artworks_adhoc.py",
+        "tests/test_bonjour.py", "tests/test_branding.py",
+        "tests/test_branding_tree_rules.py", "tests/test_catalog_verbs.py",
+        "tests/test_catchup_query.py", "tests/test_csrf_coverage.py",
+        "tests/test_evidence_counters.py", "tests/test_first_party_sources.py",
+        "tests/test_history_feed_document.py", "tests/test_living_library.py",
+        "tests/test_logging.py", "tests/test_loom_p_routes.py",
+        "tests/test_move_edges.py", "tests/test_network.py",
+        "tests/test_outside_notice.py", "tests/test_pack_file_name.py",
+        "tests/test_pack_file_type.py", "tests/test_security_review_fixes.py",
+        "tests/test_server_one_module.py", "tests/test_server_stop_record.py",
+        "tests/test_settings_store.py", "tests/test_setup_prepare.py",
+        "tests/test_split_complete.py", "tests/test_task_model_detail_document.py",
+        "tests/test_telemetry.py")),
     # Split phase 4: the import routes -> moonglade.routes_import. Three readers slice the moved
     # text and read routes_import now: test_doc_truth_residuals (the /api/import-local tier pin;
     # it read gallery.py for nothing else, so it left SOURCE_READERS above and is not listed here),

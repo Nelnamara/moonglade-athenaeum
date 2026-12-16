@@ -475,6 +475,26 @@ def _pick_pixai_token(entries):
     return values_at_top[-1][1]                   # freshest value at the top sequence
 
 
+def _browser_roots():
+    """Where each Chromium browser keeps its profiles on this system: {browser: folder}. The
+    Local Storage layout inside a profile is the same on all of them."""
+    if sys.platform == "win32":
+        la = os.environ.get("LOCALAPPDATA", "")
+        return {"chrome": os.path.join(la, r"Google\Chrome\User Data"),
+                "edge": os.path.join(la, r"Microsoft\Edge\User Data"),
+                "brave": os.path.join(la, r"BraveSoftware\Brave-Browser\User Data")}
+    home = os.path.expanduser("~")
+    if sys.platform == "darwin":
+        base = os.path.join(home, "Library", "Application Support")
+        return {"chrome": os.path.join(base, "Google", "Chrome"),
+                "edge": os.path.join(base, "Microsoft Edge"),
+                "brave": os.path.join(base, "BraveSoftware", "Brave-Browser")}
+    base = os.environ.get("XDG_CONFIG_HOME") or os.path.join(home, ".config")
+    return {"chrome": os.path.join(base, "google-chrome"),
+            "edge": os.path.join(base, "microsoft-edge"),
+            "brave": os.path.join(base, "BraveSoftware", "Brave-Browser")}
+
+
 def read_browser_jwt(browsers=("chrome", "edge", "brave")):
     """The live pixai.art JWT read from a local browser's localStorage, across ALL profiles
     (Default, Profile N, ...) of the given Chromium browsers. Each profile is resolved on its
@@ -482,12 +502,7 @@ def read_browser_jwt(browsers=("chrome", "edge", "brave")):
     freshest LIVE token (max `exp`) across profiles wins. Returns '' if none. This is what lets
     'Connect' bootstrap the mirror on a current Chrome whose cookie store is
     app-bound-encrypted. NEVER raises, NEVER logs the value."""
-    la = os.environ.get("LOCALAPPDATA", "")
-    roots = {
-        "chrome": os.path.join(la, r"Google\Chrome\User Data"),
-        "edge": os.path.join(la, r"Microsoft\Edge\User Data"),
-        "brave": os.path.join(la, r"BraveSoftware\Brave-Browser\User Data"),
-    }
+    roots = _browser_roots()
 
     def _profile_entries(ldb):
         try:

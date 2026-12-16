@@ -56,15 +56,13 @@ def test_gallery_repair_table_matches_the_roster():
 # =============================================================================
 # V2 -- never another model's id
 # =============================================================================
-@pytest.mark.parametrize("model", TBKV + ("v4.0", "v3.2"))
-def test_reference_path_sends_the_engines_own_id(model):
+@pytest.mark.parametrize("model", TBKV + ("v4.0", "v3.2", "v4.0.1", "v4.2"))
+def test_reference_path_sends_no_model_id(model):
+    """3.24 (DESIGN_3.24 2.3): the flat reference-video route takes no modelId and no
+    priority, so the reference P carries neither -- never another model's id, and now never
+    its own either."""
     p = gen_params_mod.build_shot_video_params("R2V", "@image1", image_ids=["1"], model=model)
-    assert p["modelId"] == gen_params_mod.video_model_id(model)
-
-
-def test_the_default_engine_is_byte_identical():
-    p = gen_params_mod.build_shot_video_params("R2V", "@image1", image_ids=["1"], model="v4.0.1")
-    assert p["modelId"] == gen_params_mod.REFVIDEO_MODEL_ID == "2003969750675682808"
+    assert "modelId" not in p and "priority" not in p
 
 
 def test_an_engine_with_no_id_omits_the_key_on_both_paths():
@@ -77,24 +75,24 @@ def test_an_engine_with_no_id_omits_the_key_on_both_paths():
 def test_tbkv_i2v_goes_out_in_the_sites_name_only_shape(model):
     """No tbkv i2vPro task exists yet and the site sends the name only, so the unobserved
     top-level modelId stays at today's behaviour -- omitted -- on both i2vPro shots, even when
-    a caller passes one (review V-R7). The reference path still sends tbkv's own id (V2)."""
+    a caller passes one (review V-R7). The reference path sends none since 3.24."""
     for shot, imgs in (("I2V", ["1"]), ("FLF", ["1", "2"])):
         assert "modelId" not in gen_params_mod.build_shot_video_params(shot, "x", image_ids=imgs,
                                                               model=model)
     assert "modelId" not in gen_params_mod.build_video_parameters("x", "1", model=model,
                                                         model_id=TBKV_IDS[model])
-    assert gen_params_mod.build_shot_video_params("R2V", "@image1", image_ids=["1"],
-                                        model=model)["modelId"] == TBKV_IDS[model]
+    assert "modelId" not in gen_params_mod.build_shot_video_params("R2V", "@image1", image_ids=["1"],
+                                                          model=model)
     # the existing engines keep the id their card match needs
     assert gen_params_mod.build_shot_video_params("I2V", "x", image_ids=["1"],
                                         model="v4.0.1")["modelId"] == "2003969750675682808"
 
 
-def test_cli_reference_video_preview_sends_the_chosen_engines_id(tmp_path, capsys):
+def test_cli_reference_video_preview_sends_the_chosen_engine_and_no_model_id(tmp_path, capsys):
     gen_cli_mod.run_reference_video(_refvid_args(tmp_path, video_model="v4.0"))
     out = capsys.readouterr().out
-    assert '"modelId": "2003968021137101826"' in out
-    assert gen_params_mod.REFVIDEO_MODEL_ID not in out
+    assert '"model": "v4.0"' in out
+    assert '"modelId"' not in out and '"priority"' not in out
 
 
 # =============================================================================
@@ -111,35 +109,38 @@ def test_tbkv_renders_15s_and_carries_audio_on_both_paths(model):
     assert r["duration"] == 15 and r["generateAudio"] is True and r["audioLanguage"] == "english"
 
 
-@pytest.mark.parametrize("model", TBKV)
-def test_six_seconds_snaps_to_five_on_tbkv_only(model):
-    assert gen_params_mod._snap_video_duration(6, model) == 5
+@pytest.mark.parametrize("model", TBKV + ("v4.0.1", "v4.0", "v4.2", "v4.2.1"))
+def test_six_seconds_goes_everywhere_on_the_slider_engines(model):
+    """3.24 (DESIGN_3.24 3.2): "6 s goes everywhere" -- today's panel gives Tsubaki and V4.x
+    every whole second from 5, so 6 is sent as 6 on every road."""
+    assert gen_params_mod._snap_video_duration(6, model) == 6
     assert gen_params_mod.build_shot_video_params("I2V", "x", image_ids=["1"], model=model,
-                                         duration=6)["i2vPro"]["duration"] == "5"
+                                         duration=6)["i2vPro"]["duration"] == "6"
     assert gen_params_mod.build_shot_video_params("R2V", "@image1", image_ids=["1"], model=model,
-                                         duration=6)["referenceVideo"]["duration"] == 5
+                                         duration=6)["referenceVideo"]["duration"] == 6
     a = SimpleNamespace(prompt="p", image="55", tail="", duration=6, model="",
                         video_model=model, vmode="basic", audio=False,
                         audio_language="english", negative="", video_prompt_helper=False,
                         params_json="")
-    assert gen_params_mod._gen_video_parameters(a)["i2vPro"]["duration"] == "5"
+    assert gen_params_mod._gen_video_parameters(a)["i2vPro"]["duration"] == "6"
 
 
-def test_six_seconds_is_unchanged_on_the_existing_engines():
-    """The 6 s stop of the existing engines is NOT touched by this branch (pinned by
-    test_video_gen.py and test_doc_truth_residuals.py too)."""
-    for model in ("v4.0.1", "v4.0", "v3.2", "v3.0.2"):
-        assert gen_params_mod._snap_video_duration(6, model) == 6, model
-    assert gen_params_mod.build_shot_video_params("I2V", "x", image_ids=["1"], model="v4.0.1",
-                                         duration=6)["i2vPro"]["duration"] == "6"
-    assert gen_params_mod.VIDEO_DURATIONS == (5, 6, 10, 15)
-    assert gen_params_mod.video_model_durations("v4.0.1") == gen_params_mod.VIDEO_DURATIONS
-    assert gen_params_mod.video_model_durations("tbkv1.0.1") == (5, 10, 15)
+def test_the_length_table_is_the_contract():
+    rng = gen_params_mod.video_durations
+    assert rng("v4.2") == rng("v4.2.1") == {"lo": 5, "hi": 30, "step": 1}
+    for m in ("v4.0", "v4.0.1", "tbkv1.0", "tbkv1.0.1"):
+        assert rng(m) == {"lo": 5, "hi": 15, "step": 1}, m
+    assert rng("v3.0.2") == {"stops": [5, 10]}
+    assert gen_params_mod._snap_video_duration(6, "v3.0.2") == 5
+    assert gen_params_mod.video_max_total("v4.2") == gen_params_mod.video_max_total("v4.2.1") == 30
+    assert gen_params_mod.video_max_total("v4.0") is None
+    assert gen_params_mod.VIDEO_PICKER_ENGINES == ("v4.2", "v4.2.1", "v4.0", "v4.0.1",
+                                                   "tbkv1.0.1", "tbkv1.0", "v3.0.2")
 
 
-def test_cli_reference_video_preview_snaps_six_to_five_on_tbkv(tmp_path, capsys):
+def test_cli_reference_video_preview_takes_six_on_tbkv(tmp_path, capsys):
     gen_cli_mod.run_reference_video(_refvid_args(tmp_path, video_model="tbkv1.0.1", duration=6))
-    assert '"duration": 5,' in capsys.readouterr().out
+    assert '"duration": 6,' in capsys.readouterr().out
 
 
 def test_build_request_says_when_the_engine_snaps_the_length():
@@ -149,15 +150,16 @@ def test_build_request_says_when_the_engine_snaps_the_length():
     def req(model, d, shot="I2V"):
         return gen_road_mod.build_request({"mode": shot, "images": ["1"], "prompt": "x",
                                    "video_model": model, "duration": d}, mode="video")
-    r = req("tbkv1.0.1", 6)
-    assert r.parameters["i2vPro"]["duration"] == "5"
-    assert r.adjusted == [{"field": "duration", "asked": 6, "used": 5,
-                           "why": "this engine takes 5/10/15 s"}]
-    r = req("tbkv1.0", "6", shot="R2V")
-    assert r.parameters["referenceVideo"]["duration"] == 5
-    assert [(e["field"], e["used"]) for e in r.adjusted] == [("duration", 5)]
-    (e,) = req("v3.2", 15).adjusted
-    assert (e["used"], e["why"]) == (10, "this engine takes 5/6/10 s")
+    r = req("tbkv1.0.1", 16)
+    assert r.parameters["i2vPro"]["duration"] == "15"
+    assert r.adjusted == [{"field": "duration", "asked": 16, "used": 15,
+                           "why": "this engine takes 5-15 s"}]
+    assert req("tbkv1.0.1", 6).adjusted == []
+    r = req("tbkv1.0", "31", shot="R2V")
+    assert r.parameters["referenceVideo"]["duration"] == 15
+    assert [(e["field"], e["used"]) for e in r.adjusted] == [("duration", 15)]
+    (e,) = req("v3.0.2", 6).adjusted
+    assert (e["used"], e["why"]) == (5, "this engine takes 5/10 s")
     for model, d in (("tbkv1.0.1", 10), ("tbkv1.0.1", 15), ("v4.0.1", 6), ("v4.0.1", "15")):
         assert req(model, d).adjusted == [], (model, d)
     assert gen_road_mod.build_request({"mode": "I2V", "images": ["1"], "prompt": "x"},
@@ -223,7 +225,7 @@ def test_video_ratio_flag_refuses_a_value_pixai_does_not_take(monkeypatch, tmp_p
 def test_video_ratio_on_a_non_tbkv_engine_says_it_is_not_sent(tmp_path, capsys):
     gen_cli_mod.run_reference_video(_refvid_args(tmp_path, video_model="v4.0.1", video_ratio="16:9"))
     out = capsys.readouterr().out
-    assert '"ratio"' not in out and "only sent to the Tsubaki video engines" in out
+    assert '"ratio"' not in out and "only sent to the engines that take one" in out
 
 
 # =============================================================================
@@ -401,7 +403,7 @@ def test_cli_reference_video_measures_a_catalog_ref_against_out(tmp_path, monkey
     save_catalog(tmp_path / "catalog.db", [_video_file(tmp_path, vid)])
     gen_cli_mod.run_reference_video(_refvid_args(tmp_path, ref_image=None, ref_video=[vid]))
     out = capsys.readouterr().out
-    assert '"inputVideoDurations": [\n        12.25\n      ]' in out
+    assert '"inputVideoDurations": [\n    12.25\n  ]' in out      # the flat body (3.24)
 
 
 def test_cli_reference_video_says_when_a_length_is_unknown(tmp_path, monkeypatch, capsys):
@@ -805,7 +807,7 @@ def test_no_ratio_or_auto_is_byte_identical():
 
 
 def test_a_ratio_the_road_cannot_carry_is_dropped_with_a_receipt():
-    why = "only Tsubaki Video's Multi-Reference takes an aspect ratio"
+    why = "only a Multi-reference video on V4.2 or Tsubaki Video takes an aspect ratio"
     r = _web(video_model="v4.0.1", ratio="16:9")
     assert "ratio" not in r.parameters["referenceVideo"]
     assert r.adjusted == [{"field": "ratio", "asked": "16:9", "used": None, "why": why}]
