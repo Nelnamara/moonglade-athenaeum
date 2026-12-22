@@ -205,8 +205,10 @@ def test_a_bearer_cannot_post_anything_but_rate(app, owner):
 
 def test_a_bearer_get_works_on_its_list_only_and_never_head(app, owner):
     tv, token, _ = _pair(app, owner)
-    for path in ("/api/gallery-images", "/api/collections/detail", "/api/achievements",
-                 "/api/health", "/api/ping"):
+    # /api/library and /api/stats are what the TV's Library page asks first: a 401 on either
+    # signs the TV out the moment it pairs (2026-12-21, on the real Apple TV)
+    for path in ("/api/library?page=1&page_size=60", "/api/stats", "/api/gallery-images",
+                 "/api/collections/detail", "/api/achievements", "/api/health", "/api/ping"):
         assert tv("GET", path, token=token).status_code == 200, path
     for path in ("/api/inbox", "/api/devices", "/api/account", "/api/jobs", "/",
                  "/api/achievements?mark=1"):

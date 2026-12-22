@@ -38,6 +38,7 @@ from moonglade import account_api as _account_api
 # the inbox, comments, the account, credits, coupons, export, the panel, devices, users, or any
 # LOCALHOST route (the gate refuses LOCALHOST for a bearer even if one were listed here).
 BEARER_READS = frozenset((
+    "api_library", "api_stats",      # the TV's Library page: the listing and its counts
     "api_gallery_images", "api_collections", "api_collections_detail", "api_similar",
     "api_achievements", "thumb", "full_image", "video_file", "badge_thumb",
     "api_health", "api_ping"))
