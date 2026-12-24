@@ -368,6 +368,8 @@ selected shot at once, pictures included. You do not need to click a video-type 
   estimate updates by itself.
 - **The Loom does not upload a frame again by itself.** If PixAI refuses a frame, the shot says so
   and nothing more is sent; press Render again once you have dealt with the frame.
+- A Multi-Reference prompt that names a picture the shot doesn't have attached (**@image3** with two
+  pictures) is asked about before anything is sent, free or not. **Generate all** names the shot.
 - The question before a paid render names the engine, and **Generate all** lists the engines
   (with how many shots use each) when they differ. If a shot's engine, channel or helper changes
   after you confirm a batch, that shot is refused rather than sent as something you didn't

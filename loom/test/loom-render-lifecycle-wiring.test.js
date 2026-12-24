@@ -1534,6 +1534,20 @@ describe("issue #90: each spend ask names the engine; a shot its engine can't ta
     assert.deepEqual(asked(), [`A free card covers this Tsubaki Video shot.\n\n${HELD}\n\nGenerate anyway?`]);
     assert.equal(fetches("/api/loom/generate").length, 0);
   });
+  test("a prompt naming a picture that isn't attached asks first, even on a free quote, with the card count; Generate all names the shot", async (t) => {
+    const GONE = "The prompt mentions @image3, but only 1 picture is attached.";
+    const SIX = () => ({ body: { cost: 132000, free: true, cards_needed: 6, cards_held: 35, card_template: "v", card_name: "Video card" } });
+    const c = () => shot("c1", { promptOverride: true, promptOverrideText: "her from @image3" });
+    const loom = await mountLoom(t, { boards: { b1: boardOf([c()]) }, routes: { "/api/price": SIX }, confirm: () => false });
+    assert.deepEqual(await loom.gen.generateShot(loom.entry("c1")), { ok: false, reason: "cancelled" });
+    assert.deepEqual(asked(), [`6 free cards cover this V4.0 Lite Preview shot.\n\n${GONE}\n\nGenerate anyway?`]);
+    assert.equal(fetches("/api/loom/generate").length, 0, "a no sends nothing");
+    const all = await mountLoom(t, { boards: { b1: boardOf([c(), shot("c2")]) }, routes: { "/api/price": SIX }, confirm: () => false });
+    await generateAll(all);
+    assert.match(asked()[0], /\n2 covered by free cards \(uses 12 cards\)\n/);
+    assert.ok(asked()[0].includes("\nA·01: " + GONE), asked()[0]);
+    assert.ok(!asked()[0].includes("A·02: "), "only the shot it is true of");
+  });
   test("a Tsubaki shot whose only input is a video ref is refused in those words; Generate all names the shots it holds refs back on", async (t) => {
     const loom = await mountLoom(t, { boards: { b1: boardOf([shot("c1", { ...TSUBAKI, cast: [], refs: [VREF] })]) } });
     assert.deepEqual(await loom.gen.generateShot(loom.entry("c1")), { ok: false, reason: "engine-refused" });

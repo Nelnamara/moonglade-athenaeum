@@ -59,7 +59,8 @@ it stays dim and says **Couldn't check the price**. Your balance sits beside it.
 
 **Choosing a video model.** The Video tab lists every engine as a card: its tags, the shot
 modes it takes, its price **for the picture you picked** at 5, 10 and 15 seconds (V4.2 and V4.2 Lite also at 30), and what your
-free card does ("Your free card covers this", "Never card-covered"). The prices fill in as
+free card does ("Your free card covers this", "6 of your free cards cover this" for a length that
+takes several, "Never card-covered"). The prices fill in as
 PixAI answers; with no picture they read "pick a picture". **Use this** picks the engine.
 
 ### Tsubaki.3: context images and @image prompts

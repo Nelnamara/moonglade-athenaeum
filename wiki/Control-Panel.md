@@ -658,6 +658,10 @@ the **Ledger**. A maintenance job you pressed still says how it ended in the cor
 keeps the 50 most recent, ages finished entries out after a day, and lets you dismiss a
 finished or failed row.
 
+Open a **failed** generation's row and its whole **Prompt** is there with a **Copy** button, read
+back from PixAI — even though the run left no picture in your library. It is offered for as long
+as the row is listed.
+
 A generation's row says which phase it is in rather than just spinning. **Queued** means
 PixAI has accepted the job and no worker has picked it up yet — nothing is rendering — and
 the icon holds still to say so; it starts spinning once a worker takes it. While queued, the

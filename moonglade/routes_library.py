@@ -851,6 +851,31 @@ def register(app, ctx):
         except Exception as e:
             return jsonify({"error": _redact_host_paths(str(e))[:200]}), 200
 
+    @app.route("/api/task-prompt/<task_id>")
+    @tier(LOGIN)
+    def api_task_prompt(task_id):
+        """The prompt one task was sent with, read back from PixAI: Activity shows it under a
+        run that failed, which left no picture in the library to read it from. Read-only.
+
+        Answers only for a task this app knows -- in the job log (what Activity lists) or in
+        the library -- so it is not a free reader of arbitrary task ids under the owner's
+        credentials (the rule /api/task-params set). A read that fails answers {"error": ...},
+        never an empty prompt, which would read as "it had none"."""
+        from moonglade.catalog import get_row_by_task
+        from moonglade.full_meta import sent_prompt
+        tid = (task_id or "").strip()
+        known = any(str(j.get("job_id")) == tid for j in _jobs.read_jobs(out_dir))
+        if not known and not get_row_by_task(db_path, tid):
+            return jsonify({"error": "no such task here"}), 404
+        try:
+            _core, gsession = _gen_session()
+            task = _task_reads.task_detail_gql(gsession, tid, retries=1)
+            if not task:
+                return jsonify({"error": "couldn't read the task from PixAI"}), 200
+            return jsonify({"task_id": tid, "prompt": sent_prompt(task)})
+        except Exception as e:
+            return jsonify({"error": _redact_host_paths(str(e))[:200]}), 200
+
     @app.route("/api/video-task-params/<task_id>")
     @tier(LOGIN)
     def api_video_task_params(task_id):

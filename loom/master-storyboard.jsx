@@ -32,6 +32,8 @@ import {
   // ...and the shot's video refs at the drawer bank's size, and the words for the ones its
   // engine can't take (held back, named in the spend asks).
   shotVideoRefs, heldVideoRefsLine,
+  // ...a prompt naming a picture that isn't attached, and how many cards a covered shot takes.
+  missingPicturesLine, coveredLine, cardNeed,
 } from "./src/loom-core.js";
 // The video drawer's own gating rule, roster and labels (issue #90): the host works a shot's
 // mode and duration out on an engine pick with the SAME function the drawer gates with, and
@@ -8944,7 +8946,9 @@ function useGenerationPipeline({ project, projectRef, activeIdRef, setProject, s
     // holds them; the card has no panel to say so, so this ask does -- and asks even on a free
     // quote, the one case it otherwise stays silent (issue #90 review). The drawer's own payload
     // carries no `held`, so its Go's ask is unchanged: its note is on screen.
-    const heldLine = heldVideoRefsLine(p);
+    // A prompt naming a picture that isn't attached is asked about the same way, on both sends
+    // (the drawer's Go too: nothing on its screen says a typed @image3 has no picture).
+    const heldLine = [heldVideoRefsLine(p), missingPicturesLine(p)].filter(Boolean).join("\n\n");
     const held = heldLine ? `\n\n${heldLine}` : "";
     if (pr && !pr.free && pr.cost != null) {
       // Short (a card matched, tickets held < tickets this duration costs -- issue #15)
@@ -8957,7 +8961,7 @@ function useGenerationPipeline({ project, projectRef, activeIdRef, setProject, s
     } else if (!pr || !pr.free) {
       if (!window.confirm(`Couldn't verify this ${shot}'s cost or free-card coverage — it may spend credits.${held}\n\nGenerate anyway?`)) return { go: false };
     } else if (heldLine) {
-      if (!window.confirm(`A free card covers this ${shot}.${held}\n\nGenerate anyway?`)) return { go: false };
+      if (!window.confirm(`${coveredLine(pr, `this ${shot}`)}${held}\n\nGenerate anyway?`)) return { go: false };
     }
     const quote = pr ? { cost: pr.cost == null ? null : pr.cost, free: !!pr.free } : null;
     const expectFree = !!(pr && pr.free);
@@ -10078,12 +10082,16 @@ function useGenerationPipeline({ project, projectRef, activeIdRef, setProject, s
     const heldCodes = todo.filter((e) => heldVideoRefsLine(shotPayload(e))).map((e) => e.code);
     const heldNote = heldCodes.length
       ? `\n${heldCodes.length} shot(s) go out without video references their engine can't take — held back, not sent and not deleted: ${heldCodes.join(", ")}.` : "";
+    const missing = todo.map((e) => [e.code, missingPicturesLine(shotPayload(e))]).filter((x) => x[1]);
+    const missingNote = missing.map(([code, line]) => `\n${code}: ${line}`).join("");
+    // How many cards the covered shots take between them, said when it is more than one each.
+    const cardsUsed = prices.reduce((n, pr, i) => n + (pr && pr.free && !(overflowIndexes || []).includes(i) ? cardNeed(pr) : 0), 0);
     const msg = `Generate ${todo.length} shot(s)?\n\n` +
       (engines ? `${engines}\n` : "") +
-      `${free} covered by free cards\n` +
+      `${free} covered by free cards${cardsUsed > free ? ` (uses ${cardsUsed} cards)` : ""}\n` +
       `≈ ${paid} will spend credits — about ${credits.toLocaleString()} total` +
       (unknown ? `\n${unknown} shot(s)' cost couldn't be verified — they may also spend credits.` : ".") +
-      overflowNote + refusedNote + heldNote +
+      overflowNote + refusedNote + heldNote + missingNote +
       (emptyPromptShots.length ? `\n${emptyPromptShots.length} shot(s) have no prompt text yet: ${emptyPromptShots.map((e) => e.code).join(", ")}` : "");
     if (!window.confirm(msg)) { setBatching(false); return; }
     // Reset ONLY after the confirm is accepted -- resetting before it and leaving batchTally

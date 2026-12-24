@@ -126,7 +126,8 @@ export function cellText(c) {
 
 /* What the free card does on this engine, at the drawer's own length when the card prices it
    (else the first length that has an answer):
-     a settled free answer       -> "Your free card covers this"           (emerald)
+     a settled free answer       -> "Your free card covers this", or "6 of your free cards
+                                    cover this" when the length takes several (emerald)
      a card matched, not enough  -> "Your cards don't cover this length"
      an engine cards never cover -> "Never card-covered"
      a settled paid answer       -> "No free card covers this"
@@ -138,7 +139,10 @@ export function coverLine(model, cells, duration) {
     || cells.find((c) => c.answer);
   const a = pick ? pick.answer : null;
   if (!a || a.error) return { text: "Card coverage checked when priced", ok: false };
-  if (a.free) return { text: "Your free card covers this", ok: true };
+  if (a.free) {
+    const k = Math.floor(Number(a.cards_needed)) || 1;
+    return { text: k > 1 ? k + " of your free cards cover this" : "Your free card covers this", ok: true };
+  }
   if (a.card_short) return { text: "Your cards don't cover this length", ok: false };
   return { text: "No free card covers this", ok: false };
 }

@@ -30,9 +30,12 @@ git tags. Full prose notes for tagged versions live on
 - **Pairing a TV.** A TV app can now pair with Moonglade: it shows a six-character code, and you type it under Control Panel › Accounts › Pair a TV… on your phone or PC. The TV can then browse the library and rate pictures, nothing more. It talks to Moonglade only over https://, is listed with the remembered devices, and Revoke ends it. (2026-11-23)
 - **The LAN card's QR shows whenever this PC has a home-network address**, not only while its name is broadcast, with the address under it. It carries only the address. (2026-11-23)
 - **A signed-out device says so.** A device whose sign-in was ended elsewhere lands on the sign-in page with one line, "This device was signed out. Sign in again to continue." (2026-11-23)
+- **Get the prompt back from a failed run.** Open a failed run in Activity and its whole prompt is there, read from PixAI, with a Copy button. (2026-12-23)
 
 ### Fixed
-- **V4.2 videos made from reference images now name their shape.** With the shape on Auto, Moonglade sent PixAI nothing where PixAI's own site sends "adaptive". V4.2 Lite videos sent that way ran for several minutes and then failed with no reason. (2026-12-23)
+- **V4.2 videos made from reference images now name their shape.** With the shape on Auto, Moonglade sent PixAI nothing where PixAI's own site sends "adaptive". (2026-12-23)
+- **The Loom says when a prompt names a picture that isn't attached.** A prompt with @image3 and two pictures used to go out without a word; now it asks first, and Generate all names the shot. (2026-12-23)
+- **A free video says how many cards it uses.** The engine cards, the Loom's questions and Generate all give the number, where they used to say "a free card" for a video that takes six. (2026-12-23)
 - **On a Mac, Moonglade no longer collides with AirPlay.** It uses port 5057 there, because macOS keeps 5000 for AirPlay Receiver. A port you saved yourself is kept. When a port is taken, the message now says how to find out why on your own system. (2026-12-11)
 - **A library folder copied from Windows no longer opens an empty library.** On a Mac or Linux, Moonglade stops and names the folder instead. (2026-12-11)
 - **The launcher's messages show on a Mac**, in a message box as on Windows, and it offers to install missing packages there too. (2026-12-11)

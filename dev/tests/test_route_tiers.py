@@ -325,6 +325,7 @@ TIER_SNAPSHOT = [
     "/api/suggest-prompt [GET] LOGIN",
     "/api/tag-suggest [GET] LOGIN",
     "/api/task-params/<task_id> [GET] LOGIN",
+    "/api/task-prompt/<task_id> [GET] LOGIN",
     "/api/task-status [GET] LOGIN",
     "/api/train/advanced/<task_id> [GET] LOGIN",
     "/api/train/advanced/<task_id>/caption [POST] LOGIN",

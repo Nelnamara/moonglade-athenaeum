@@ -111,6 +111,23 @@ def video_outputs(task):
     return outs, shared
 
 
+def sent_prompt(task):
+    """The prompt a task was SENT with, whatever kind it is, or "". A failed task has no
+    outputs and no library row, but PixAI keeps its parameters, so this is how its words come
+    back. A video's block names the key two ways (see video_outputs); an edit's is under
+    `chat`; an image's is at the top."""
+    params = (task or {}).get("parameters")
+    if not isinstance(params, dict):
+        return ""
+    for block in (params.get("referenceVideo"), params.get("i2vPro"), params.get("i2v"),
+                  params.get("chat"), params):
+        if isinstance(block, dict):
+            text = block.get("prompt") or block.get("prompts")
+            if isinstance(text, str) and text.strip():
+                return text
+    return ""
+
+
 def run_list_models(args):
     """CLI: search PixAI models and print name / type / generatable version id."""
     from moonglade.backup import _make_session

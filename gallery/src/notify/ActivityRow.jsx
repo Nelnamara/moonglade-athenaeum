@@ -3,7 +3,62 @@ import { ago, fmtClock, fmtDuration, groupThousands, kindLabel, labelFor } from 
 import MoonGauge from "../components/MoonGauge.jsx";
 import { fractionOf } from "../lib/moonGaugeCore.js";
 import Icon from "../icons/Icons.jsx";
+import { apiGet } from "../api.js";
 import { openBrokenFiles } from "../lib/brokenFilesNav.js";
+
+/* A run that failed left no picture to read its prompt from, but PixAI keeps the words it was
+   sent. Only a PixAI task has any: its id is a long number, and a Panel or import job's is not. */
+export function promptRecoverable(j) {
+  const st = (j && j.status) || "";
+  return (st === "failed" || st === "stale") && /^\d{9,}$/.test(String((j && j.job_id) || ""));
+}
+
+/* FailedPrompt -- the Prompt row of a failed run's detail. It is mounted only while that row is
+   open, so opening it makes the one read of /api/task-prompt and nothing else does. `got` is the
+   answer it starts from (null = not asked yet): {prompt} or {error}. */
+export function FailedPrompt({ taskId, got = null }) {
+  const [ans, setAns] = useState(got);
+  const [said, setSaid] = useState("");
+  const box = React.useRef(null);
+  useEffect(() => {
+    if (got) return undefined;
+    let live = true;
+    apiGet("/api/task-prompt/" + encodeURIComponent(taskId)).then((d) => {
+      if (live) setAns(d && typeof d.prompt === "string" ? d : { error: (d && d.error) || "no answer" });
+    });
+    return () => { live = false; };
+  }, [taskId, got]);
+  const say = (w) => { setSaid(w); setTimeout(() => setSaid(""), 1600); };
+  // "copied!" only when it was: a page opened over plain http has no clipboard, so there the
+  // text is selected instead, ready for the device's own Copy.
+  const select = () => {
+    try { window.getSelection().selectAllChildren(box.current); } catch { /* it is on screen */ }
+    say("selected");
+  };
+  const copy = () => {
+    if (!(navigator.clipboard && navigator.clipboard.writeText)) { select(); return; }
+    navigator.clipboard.writeText(ans.prompt).then(() => say("copied!"), select);
+  };
+  const stop = (e) => e.stopPropagation();   // reading or selecting it must not fold the row
+  const text = ans && !ans.error ? ans.prompt : "";
+  return (
+    <div onClick={stop} onKeyDown={stop}>
+      <div className="at-drow">
+        <span className="at-dk">Prompt</span>
+        <span className="at-dv">
+          {!ans ? "Reading it from PixAI…" : ans.error ? "Couldn't read it from PixAI. Close this row and open it to try again."
+            : text ? "" : "This one was sent without a prompt."}
+        </span>
+        {text ? (
+          <button type="button" className={"at-copy" + (said ? " copied" : "")} title="Copy the prompt" onClick={copy}>
+            {said || "Copy ⧉"}
+          </button>
+        ) : null}
+      </div>
+      {text ? <div className="at-prompt" ref={box}>{text}</div> : null}
+    </div>
+  );
+}
 
 /* ActivityRow -- one job row inside the new header-docked Activity dropdown (Claude Design
    handoff 2026-08-09, drift item 39: "Click a row to expand inline STATUS / MODEL / COST /
@@ -191,6 +246,7 @@ export default function ActivityRow({ job: j, expanded, onToggle: toggle, onDism
               {copied ? "copied!" : "⧉"}
             </button>
           </div>
+          {promptRecoverable(j) ? <FailedPrompt taskId={j.job_id} /> : null}
           {!compact ? (
             <>
               <div className="at-drow at-divider"><span className="at-dk">Sent</span><span className="at-dv at-mono">{fmtClock(startedAt)}</span></div>

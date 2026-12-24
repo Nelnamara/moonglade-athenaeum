@@ -1849,6 +1849,16 @@ var LoomBundle = (() => {
     const engine = engineId(p.video_model);
     return videoCapWords(engineLabel(engine), refCap(engine, "videos")) + ": " + n + (n === 1 ? " video reference on this shot is" : " video references on this shot are") + " held back, not sent and not deleted.";
   };
+  var missingPicturesLine = (payload) => {
+    const p = payload || {};
+    const mode = String(p.mode || "").toUpperCase();
+    if (mode !== "R2V" && mode !== "V2V" || p.template) return "";
+    const n = (p.images || []).length;
+    const gone = [...new Set((String(p.prompt || "").match(/@image\d+/g) || []).map((t) => +t.slice(6)))].filter((k) => k < 1 || k > n).sort((a, b) => a - b).map((k) => "@image" + k);
+    if (!gone.length) return "";
+    const names = gone.length === 1 ? gone[0] : gone.slice(0, -1).join(", ") + " and " + gone[gone.length - 1];
+    return "The prompt mentions " + names + ", but " + (n === 0 ? "no pictures are" : n === 1 ? "only 1 picture is" : "only " + n + " pictures are") + " attached.";
+  };
   var PRICE_FP_SKIP = ["prompt", "hasInput", "held"];
   var priceFingerprint = (payload) => priceKey(payload, PRICE_FP_SKIP);
   var priceIsShort = (pr) => {
@@ -1876,6 +1886,10 @@ var LoomBundle = (() => {
   var cardNeed = (pr) => {
     const n = Number(pr && pr.cards_needed);
     return Number.isFinite(n) && n >= 1 ? n : 1;
+  };
+  var coveredLine = (pr, subject = "this") => {
+    const need = cardNeed(pr);
+    return need === 1 ? `A free card covers ${subject}.` : `${need} free cards cover ${subject}.`;
   };
   var cardPoolKey = (pr) => pr && (pr.card_template || pr.card_name) || null;
   var tallyPricesDetailed = (prices) => {
@@ -7123,7 +7137,10 @@ ${"=".repeat(48)}
     const pick = cells.find((c) => c.d === Number(duration) && c.answer) || cells.find((c) => c.answer);
     const a = pick ? pick.answer : null;
     if (!a || a.error) return { text: "Card coverage checked when priced", ok: false };
-    if (a.free) return { text: "Your free card covers this", ok: true };
+    if (a.free) {
+      const k = Math.floor(Number(a.cards_needed)) || 1;
+      return { text: k > 1 ? k + " of your free cards cover this" : "Your free card covers this", ok: true };
+    }
     if (a.card_short) return { text: "Your cards don't cover this length", ok: false };
     return { text: "No free card covers this", ok: false };
   }
@@ -13946,6 +13963,46 @@ ${"=".repeat(48)}
   }
 
   // ../gallery/src/notify/ActivityRow.jsx
+  function promptRecoverable(j) {
+    const st = j && j.status || "";
+    return (st === "failed" || st === "stale") && /^\d{9,}$/.test(String(j && j.job_id || ""));
+  }
+  function FailedPrompt({ taskId, got = null }) {
+    const [ans, setAns] = useState(got);
+    const [said, setSaid] = useState("");
+    const box = react_global_shim_default.useRef(null);
+    useEffect(() => {
+      if (got) return void 0;
+      let live = true;
+      apiGet("/api/task-prompt/" + encodeURIComponent(taskId)).then((d) => {
+        if (live) setAns(d && typeof d.prompt === "string" ? d : { error: d && d.error || "no answer" });
+      });
+      return () => {
+        live = false;
+      };
+    }, [taskId, got]);
+    const say = (w) => {
+      setSaid(w);
+      setTimeout(() => setSaid(""), 1600);
+    };
+    const select = () => {
+      try {
+        window.getSelection().selectAllChildren(box.current);
+      } catch {
+      }
+      say("selected");
+    };
+    const copy = () => {
+      if (!(navigator.clipboard && navigator.clipboard.writeText)) {
+        select();
+        return;
+      }
+      navigator.clipboard.writeText(ans.prompt).then(() => say("copied!"), select);
+    };
+    const stop = (e) => e.stopPropagation();
+    const text = ans && !ans.error ? ans.prompt : "";
+    return /* @__PURE__ */ react_global_shim_default.createElement("div", { onClick: stop, onKeyDown: stop }, /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "at-drow" }, /* @__PURE__ */ react_global_shim_default.createElement("span", { className: "at-dk" }, "Prompt"), /* @__PURE__ */ react_global_shim_default.createElement("span", { className: "at-dv" }, !ans ? "Reading it from PixAI\u2026" : ans.error ? "Couldn't read it from PixAI. Close this row and open it to try again." : text ? "" : "This one was sent without a prompt."), text ? /* @__PURE__ */ react_global_shim_default.createElement("button", { type: "button", className: "at-copy" + (said ? " copied" : ""), title: "Copy the prompt", onClick: copy }, said || "Copy \u29C9") : null), text ? /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "at-prompt", ref: box }, text) : null);
+  }
   function ActivityRow({ job: j, expanded, onToggle: toggle, onDismiss, compact }) {
     const integrity = j.type === "integrity";
     const onToggle = (id) => integrity ? openBrokenFiles("all") : toggle(id);
@@ -14020,7 +14077,7 @@ ${"=".repeat(48)}
       showErr ? /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "at-errmsg" }, j.error) : null,
       cardUnused ? /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "at-errmsg" }, "Your free card wasn't used. PixAI charged " + groupThousands(j.paid_credit) + " credits.") : null,
       j.pixai_says ? /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "at-says" }, "PixAI says: ", j.pixai_says) : null,
-      expanded ? /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "at-detail" }, /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "at-drow" }, /* @__PURE__ */ react_global_shim_default.createElement("span", { className: "at-dk" }, "Status"), /* @__PURE__ */ react_global_shim_default.createElement("span", { className: "at-dv" + (st === "failed" ? " bad" : st === "done_with_errors" || st === "stale" ? " warn" : st === "done" ? " good" : "") }, fin ? st === "done" ? "Done" : st === "failed" ? "Failed" : st === "stale" ? "Stalled" : "Done, with errors" : queued ? "Queued" : "Running")), typeof j.paid_credit === "number" && isFinite(j.paid_credit) ? /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "at-drow" }, /* @__PURE__ */ react_global_shim_default.createElement("span", { className: "at-dk" }, "Cost"), /* @__PURE__ */ react_global_shim_default.createElement("span", { className: "at-dv" }, groupThousands(j.paid_credit), " credits")) : null, /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "at-drow" }, /* @__PURE__ */ react_global_shim_default.createElement("span", { className: "at-dk" }, "Task"), /* @__PURE__ */ react_global_shim_default.createElement("span", { className: "at-dv at-mono" }, j.job_id || "\u2014"), /* @__PURE__ */ react_global_shim_default.createElement("button", { className: "at-copy" + (copied ? " copied" : ""), title: "Copy task ID", onClick: copy }, copied ? "copied!" : "\u29C9")), !compact ? /* @__PURE__ */ react_global_shim_default.createElement(react_global_shim_default.Fragment, null, /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "at-drow at-divider" }, /* @__PURE__ */ react_global_shim_default.createElement("span", { className: "at-dk" }, "Sent"), /* @__PURE__ */ react_global_shim_default.createElement("span", { className: "at-dv at-mono" }, fmtClock(startedAt))), /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "at-drow" }, /* @__PURE__ */ react_global_shim_default.createElement("span", { className: "at-dk" }, "Spent"), /* @__PURE__ */ react_global_shim_default.createElement("span", { className: "at-dv at-mono" }, fmtDuration(spent), running ? " so far" : ""))) : null, typeof j.eta_seconds === "number" && isFinite(j.eta_seconds) ? /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "at-drow" }, /* @__PURE__ */ react_global_shim_default.createElement("span", { className: "at-dk" }, "Est. wait"), /* @__PURE__ */ react_global_shim_default.createElement("span", { className: "at-dv at-mono" }, fmtDuration(j.eta_seconds), " (PixAI, when queued)")) : null) : null,
+      expanded ? /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "at-detail" }, /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "at-drow" }, /* @__PURE__ */ react_global_shim_default.createElement("span", { className: "at-dk" }, "Status"), /* @__PURE__ */ react_global_shim_default.createElement("span", { className: "at-dv" + (st === "failed" ? " bad" : st === "done_with_errors" || st === "stale" ? " warn" : st === "done" ? " good" : "") }, fin ? st === "done" ? "Done" : st === "failed" ? "Failed" : st === "stale" ? "Stalled" : "Done, with errors" : queued ? "Queued" : "Running")), typeof j.paid_credit === "number" && isFinite(j.paid_credit) ? /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "at-drow" }, /* @__PURE__ */ react_global_shim_default.createElement("span", { className: "at-dk" }, "Cost"), /* @__PURE__ */ react_global_shim_default.createElement("span", { className: "at-dv" }, groupThousands(j.paid_credit), " credits")) : null, /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "at-drow" }, /* @__PURE__ */ react_global_shim_default.createElement("span", { className: "at-dk" }, "Task"), /* @__PURE__ */ react_global_shim_default.createElement("span", { className: "at-dv at-mono" }, j.job_id || "\u2014"), /* @__PURE__ */ react_global_shim_default.createElement("button", { className: "at-copy" + (copied ? " copied" : ""), title: "Copy task ID", onClick: copy }, copied ? "copied!" : "\u29C9")), promptRecoverable(j) ? /* @__PURE__ */ react_global_shim_default.createElement(FailedPrompt, { taskId: j.job_id }) : null, !compact ? /* @__PURE__ */ react_global_shim_default.createElement(react_global_shim_default.Fragment, null, /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "at-drow at-divider" }, /* @__PURE__ */ react_global_shim_default.createElement("span", { className: "at-dk" }, "Sent"), /* @__PURE__ */ react_global_shim_default.createElement("span", { className: "at-dv at-mono" }, fmtClock(startedAt))), /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "at-drow" }, /* @__PURE__ */ react_global_shim_default.createElement("span", { className: "at-dk" }, "Spent"), /* @__PURE__ */ react_global_shim_default.createElement("span", { className: "at-dv at-mono" }, fmtDuration(spent), running ? " so far" : ""))) : null, typeof j.eta_seconds === "number" && isFinite(j.eta_seconds) ? /* @__PURE__ */ react_global_shim_default.createElement("div", { className: "at-drow" }, /* @__PURE__ */ react_global_shim_default.createElement("span", { className: "at-dk" }, "Est. wait"), /* @__PURE__ */ react_global_shim_default.createElement("span", { className: "at-dv at-mono" }, fmtDuration(j.eta_seconds), " (PixAI, when queued)")) : null) : null,
       fin ? /* @__PURE__ */ react_global_shim_default.createElement("button", { className: "at-x", title: "Dismiss", onClick: stopTracking }, "\xD7") : /* @__PURE__ */ react_global_shim_default.createElement("button", { className: "at-x at-forcex", title: "Stop tracking this job -- does not cancel it on PixAI", onClick: stopTracking }, "Stop tracking")
     );
   }
@@ -22182,7 +22239,7 @@ Generate anyway?`) ? { quote: null } : false;
     const askShotSpend = async (p) => {
       const pr = await priceBody(p);
       const shot = `${engineLabel(p.video_model)} shot`;
-      const heldLine = heldVideoRefsLine(p);
+      const heldLine = [heldVideoRefsLine(p), missingPicturesLine(p)].filter(Boolean).join("\n\n");
       const held = heldLine ? `
 
 ${heldLine}` : "";
@@ -22196,7 +22253,7 @@ Generate anyway?`)) return { go: false };
 
 Generate anyway?`)) return { go: false };
       } else if (heldLine) {
-        if (!window.confirm(`A free card covers this ${shot}.${held}
+        if (!window.confirm(`${coveredLine(pr, `this ${shot}`)}${held}
 
 Generate anyway?`)) return { go: false };
       }
@@ -23101,12 +23158,16 @@ Up to ${overflow} of those priced free on their own may spend credits instead \u
       const heldCodes = todo.filter((e) => heldVideoRefsLine(shotPayload2(e))).map((e) => e.code);
       const heldNote = heldCodes.length ? `
 ${heldCodes.length} shot(s) go out without video references their engine can't take \u2014 held back, not sent and not deleted: ${heldCodes.join(", ")}.` : "";
+      const missing = todo.map((e) => [e.code, missingPicturesLine(shotPayload2(e))]).filter((x) => x[1]);
+      const missingNote = missing.map(([code, line]) => `
+${code}: ${line}`).join("");
+      const cardsUsed = prices.reduce((n, pr, i) => n + (pr && pr.free && !(overflowIndexes || []).includes(i) ? cardNeed(pr) : 0), 0);
       const msg = `Generate ${todo.length} shot(s)?
 
 ` + (engines ? `${engines}
-` : "") + `${free} covered by free cards
+` : "") + `${free} covered by free cards${cardsUsed > free ? ` (uses ${cardsUsed} cards)` : ""}
 \u2248 ${paid} will spend credits \u2014 about ${credits.toLocaleString()} total` + (unknown ? `
-${unknown} shot(s)' cost couldn't be verified \u2014 they may also spend credits.` : ".") + overflowNote + refusedNote + heldNote + (emptyPromptShots.length ? `
+${unknown} shot(s)' cost couldn't be verified \u2014 they may also spend credits.` : ".") + overflowNote + refusedNote + heldNote + missingNote + (emptyPromptShots.length ? `
 ${emptyPromptShots.length} shot(s) have no prompt text yet: ${emptyPromptShots.map((e) => e.code).join(", ")}` : "");
       if (!window.confirm(msg)) {
         setBatching(false);
