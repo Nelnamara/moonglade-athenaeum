@@ -858,7 +858,7 @@ python -m moonglade --reference-video --ref-image <id1> --ref-image <id2> \
 | `--ref-audio` | a reference — **media_id only**, *not* a local file, **repeatable**. PixAI's uploader takes images and videos only, so there's nothing to upload a bare audio file as. To use audio from your own machine, put it into a video (even just a still image with the audio track) and pass that with `--ref-video`. |
 | `--prompt` | cite refs by `@imageN` / `@videoN` / `@audioN` |
 | `--duration` / `--video-mode` / `--audio` | as with `--generate-video`; on V4.2 the references' seconds plus the output seconds may not pass 30 (15s uses 3 V4.0 tickets — see [Free cards and videos](#free-cards-and-videos)) |
-| `--video-ratio` | Tsubaki engines only (`--video-model tbkv1.0.1` / `tbkv1.0`): the output aspect ratio — `adaptive`, `1:1`, `2:3`, `3:2`, `3:4`, `4:3`, `9:16`, `16:9` or `21:9`. Left out (or `adaptive`), PixAI works it out from the references |
+| `--video-ratio` | Tsubaki (`--video-model tbkv1.0.1` / `tbkv1.0`) and V4.2 (`v4.2` / `v4.2.1`) only: the output aspect ratio — `adaptive`, `1:1`, `2:3`, `3:2`, `3:4`, `4:3`, `9:16`, `16:9` or `21:9` (V4.2 does not take `2:3` or `3:2`). Left out (or `adaptive`), PixAI works it out from the references |
 | `--confirm` | **required** to submit |
 
 **A video reference is priced by its length, too.** PixAI bills a reference video over the
