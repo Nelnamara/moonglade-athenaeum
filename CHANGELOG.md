@@ -36,6 +36,7 @@ git tags. Full prose notes for tagged versions live on
 - **V4.2 videos made from reference images now name their shape.** With the shape on Auto, Moonglade sent PixAI nothing where PixAI's own site sends "adaptive". (2026-12-23)
 - **The Loom says when a prompt names a picture that isn't attached.** A prompt with @image3 and two pictures used to go out without a word; now it asks first, and Generate all names the shot. (2026-12-23)
 - **A free video says how many cards it uses.** The engine cards, the Loom's questions and Generate all give the number, where they used to say "a free card" for a video that takes six. (2026-12-23)
+- **A brief PixAI error no longer leaves a picture out of your library.** Sync asked for each picture once, so an error at that moment left it out, and later Syncs stopped before they reached it again. Now it asks up to three times, and every Sync ends by going back for any picture it still doesn't have, however old. (2026-12-25)
 - **On a Mac, Moonglade no longer collides with AirPlay.** It uses port 5057 there, because macOS keeps 5000 for AirPlay Receiver. A port you saved yourself is kept. When a port is taken, the message now says how to find out why on your own system. (2026-12-11)
 - **A library folder copied from Windows no longer opens an empty library.** On a Mac or Linux, Moonglade stops and names the folder instead. (2026-12-11)
 - **The launcher's messages show on a Mac**, in a message box as on Windows, and it offers to install missing packages there too. (2026-12-11)

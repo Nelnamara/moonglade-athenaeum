@@ -102,7 +102,17 @@ def _warn_media_tls_once(exc):
           "every individual failure is in the log.)\n")
 
 
-def resolve_media(session, mid):
+def _asks_again(exc):
+    """True for a failure that may be gone a moment later: no answer, an answer that is not
+    JSON, PixAI busy (408/425/429) or any 5xx. Any other status is PixAI's real answer about
+    this picture (404: it has none), and asking again would only repeat it."""
+    status = getattr(getattr(exc, "response", None), "status_code", None)
+    if not isinstance(status, int):
+        return True
+    return status in (408, 425, 429) or status >= 500
+
+
+def resolve_media(session, mid, retries=2):
     """Fetch the media object and return (best_full_res_url, info_dict).
 
     Reads the object's `urls` list and picks the highest-quality variant
@@ -113,13 +123,28 @@ def resolve_media(session, mid):
     "this image is missing" is a TLS handshake failure against the media CDN, which is a
     fixable local problem affecting every image at once; that one gets `_ssl_help()`
     printed (once) before the same soft return, see `_warn_media_tls_once`.
+
+    A failure that may pass (`_asks_again`) is asked again up to `retries` times, 1 s and then
+    2 s later. Until 2026-12-25 it was asked once: a first Sync of 35,000 pictures met two
+    503s and left two pictures out that PixAI served on the next request.
     """
     from moonglade.backup import MEDIA_BASE, vlog
     _t = time.monotonic()
     try:
-        r = session.get(MEDIA_BASE.format(id=mid), timeout=30)
-        r.raise_for_status()
-        obj = r.json()
+        for attempt in range(retries + 1):
+            try:
+                r = session.get(MEDIA_BASE.format(id=mid), timeout=30)
+                r.raise_for_status()
+                obj = r.json()
+                break
+            except requests.exceptions.SSLError:
+                raise                      # a trust problem: it will not pass by waiting
+            except (requests.RequestException, ValueError) as e:
+                if attempt == retries or not _asks_again(e):
+                    raise
+                vlog("resolve_media {} try {} failed ({}), asking again".format(
+                    mid, attempt + 1, e))
+                time.sleep(2 ** attempt)
     except requests.exceptions.SSLError as e:
         # Must precede the RequestException clause -- SSLError is a subclass of it, so the
         # broader handler below would otherwise swallow this case exactly as before.

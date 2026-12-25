@@ -28,7 +28,7 @@ from moonglade import paths as _paths
 from moonglade import pixai_client as _pixai_client
 from moonglade import task_reads as _task_reads
 from moonglade import telemetry as _telemetry
-from moonglade.catalog import init_db
+from moonglade.catalog import catalog, init_db, is_archive_only, save_catalog_over_snapshot
 from moonglade.scan import QUARANTINE_EXCLUDE_ANYWHERE, scan_library
 
 
@@ -672,6 +672,72 @@ def mark_walk_end_reached(out_dir):
         pass
 
 
+def _pictures_without_file(db_path):
+    """Catalog rows of pictures PixAI still has and this library never received: no file name,
+    not a video (--sync-videos looks after those), not flagged gone from PixAI."""
+    with catalog(db_path) as con:
+        rows = con.execute(
+            "SELECT * FROM catalog WHERE COALESCE(filename,'') = '' AND media_id != '' "
+            "AND COALESCE(task_id,'') != '' AND COALESCE(is_video,'') != '1'").fetchall()
+    return [r for r in map(dict, rows) if not is_archive_only(r)]
+
+
+def _fetch_missed(args, session, db_path, img_dir, on_disk_by_mid, workers, delay):
+    """The last step of a download run: go back for every picture whose row has no file.
+
+    A picture PixAI could not serve gets a row without a file, and nothing used to return for
+    it: once a library's walk has reached the end of its history, --update stops at the newest
+    known pages and never sees the older row again (the owner's NAS, 2026-12-25). This asks for
+    exactly those rows, however old. A library with no gap costs one catalog read.
+
+    Returns (fetched, still_out): two lists of media ids."""
+    rows = _pictures_without_file(db_path)
+    if not rows:
+        return [], []
+    print("\nGoing back for {:,} picture(s) an earlier try missed...".format(len(rows)))
+
+    def _work(row):
+        mid = row["media_id"]
+        path = on_disk_by_mid.get(mid)
+        if path:
+            return row.get("url", ""), {}, path          # here already; only the row was behind
+        url, info = _media_fetch.resolve_media(session, mid)
+        if not url:
+            return None
+        stem = img_dir / _history.build_stem_name(
+            row.get("prompt_preview") or "", row.get("task_id") or "", mid,
+            args.name_length, args.name_sep)
+        _status, path = _media_fetch.download(
+            session, url, stem,
+            convert=getattr(args, "convert", None),
+            jpeg_quality=getattr(args, "jpeg_quality", 92),
+            jpeg_bg=getattr(args, "jpeg_bg", "white"),
+            keep_webp=getattr(args, "keep_webp", False))
+        return (url, info, path) if path else None
+
+    def _stop(_row, exc):
+        raise exc                          # as in the walk: a TLS or Pillow problem ends the run
+
+    fetched, still_out = [], []
+    for row, res in _parallel_map(rows, _work, workers, delay=delay, on_error=_stop):
+        mid = row["media_id"]
+        if not res:
+            still_out.append(mid)
+            continue
+        url, info, path = res
+        new = dict(row, filename=path.name, url=url or row.get("url", ""),
+                   width=str(info.get("width") or row.get("width") or ""),
+                   height=str(info.get("height") or row.get("height") or ""))
+        save_catalog_over_snapshot(db_path, [new], {mid: row})
+        on_disk_by_mid[mid] = path
+        _check_time_capsule(row.get("created_at"), img_dir.parent)
+        fetched.append(mid)
+    print("Went back: {:,} fetched, {:,} still not available{}.".format(
+        len(fetched), len(still_out),
+        " (the next Sync asks again)" if still_out else ""))
+    return fetched, still_out
+
+
 def run_download(args, progress=None):
     """Run the full paginated download + catalog loop.
 
@@ -794,6 +860,7 @@ def run_download(args, progress=None):
     seen = 0
     written = set()   # media_ids written this session
     dl = {"ok": 0, "skip": 0, "missing": 0, "fail": 0}
+    missed = {}       # media_id -> "missing"/"fail": this run's misses, for the last step
     page = 0
     update_mode = getattr(args, "update", False)
     update_grace = getattr(args, "update_grace", 2)
@@ -946,9 +1013,12 @@ def run_download(args, progress=None):
                             w, h = info.get("width", ""), info.get("height", "")
                             if status == "missing":
                                 dl["missing"] += 1
+                                missed[mid] = "missing"
                                 page_rows.append(_row_for(meta, mid, full_meta, w=w, h=h))
                             else:
                                 dl[status] += 1
+                                if status == "fail":
+                                    missed[mid] = "fail"
                                 page_rows.append(_row_for(
                                     meta, mid, full_meta,
                                     filename=path.name if path else "", url=url, w=w, h=h))
@@ -1040,6 +1110,7 @@ def run_download(args, progress=None):
                     w, h = info.get("width", ""), info.get("height", "")
                     if not url:
                         dl["missing"] += 1
+                        missed[mid] = "missing"
                         page_rows.append({
                             "task_id": meta["task_id"], "media_id": mid,
                             "filename": "", "url": "", "width": w, "height": h,
@@ -1068,6 +1139,8 @@ def run_download(args, progress=None):
                         jpeg_bg=getattr(args, "jpeg_bg", "white"),
                         keep_webp=getattr(args, "keep_webp", False))
                     dl[status] += 1
+                    if status in ("missing", "fail"):
+                        missed[mid] = status
                     _tick()
                     page_rows.append({
                         "task_id": meta["task_id"], "media_id": mid,
@@ -1140,6 +1213,16 @@ def run_download(args, progress=None):
 
     if not progress and sys.stdout.isatty() and processed:
         print()  # move past the \r progress bar line
+
+    # A run that was told to stop early (--max) or to fetch nothing (--collect-only) does what
+    # it was told. Pacing follows the walk's own rule: only a --delay the user typed.
+    if not args.max and not getattr(args, "collect_only", False):
+        fetched, _still = _fetch_missed(args, session, db_path, img_dir, on_disk_by_mid,
+                                        workers, args.delay if _paced_downloads or workers == 1 else 0)
+        for mid in fetched:
+            dl["ok"] += 1
+            if mid in missed:
+                dl[missed[mid]] -= 1       # counted as missed above, and here after all
 
     print("\nDone. Tasks seen: {}".format(seen))
     print("Images -> downloaded {}, skipped {}, missing {}, failed {}".format(
