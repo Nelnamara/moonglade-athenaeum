@@ -251,7 +251,7 @@ TIER_SNAPSHOT = [
     "/api/mirror/connect [POST] LOGIN",
     "/api/mirror/connect-token [POST] LOGIN",
     "/api/mirror/disconnect [POST] LOGIN",
-    "/api/mirror/enable [POST] LOCALHOST",
+    "/api/mirror/enable [POST] LOGIN",
     "/api/mirror/status [GET] LOGIN",
     "/api/model-saved/old [GET] LOGIN",
     "/api/model-saved/remove [POST] LOGIN",

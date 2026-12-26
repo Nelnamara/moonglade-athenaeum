@@ -167,9 +167,9 @@ function ledgerResult(j) {
    Disconnect (2026-11-19, app security review finding 7): a text control in the session block,
    on the home network (the route is LOGIN plus a home-network check, the reach of Connect from PixAI), shown while a sign-in is stored.
    It deletes the stored sign-in, stops its renewal and turns the switch off. */
-const PC_ONLY_SWITCH = "Turn the mirror on or off on the PC Moonglade runs on.";
+const HOME_ONLY_SWITCH = "Turn the mirror on or off from your home network.";
 
-function MirrorTile({ isLocal, csrf, homeNet }) {
+function MirrorTile({ csrf, homeNet }) {
   const [st, setSt] = useState(null);      // {enabled, connected, days_left} — null until loaded
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
@@ -201,16 +201,17 @@ function MirrorTile({ isLocal, csrf, homeNet }) {
   }, []);
   const toggle = async () => {
     if (!st || busy) return;
-    // Arming writes the PC's own settings, so the server takes it from the PC only. Say that
-    // here instead of sending a press that comes back as a bare "localhost-only" (2026-11-19 walk).
-    if (!isLocal) { setMsg(PC_ONLY_SWITCH); return; }
+    // The server takes the switch from the home network only, the reach of Connect from PixAI
+    // and Disconnect (2026-12-25; it was the server's own machine only, which a NAS has no
+    // browser on). Say so here instead of sending a press that is refused.
+    if (!homeNet) { setMsg(HOME_ONLY_SWITCH); return; }
     const want = !st.enabled;
     if (want && !st.connected) {            // never enable the credential switch with no session
       setMsg("Connect a session first (the Connect from PixAI bookmark below), then turn this on.");
       return;
     }
     setBusy(true); setMsg("");
-    const d = await apiPost("/api/mirror/enable", { enabled: want });
+    const d = await apiPost("/api/mirror/enable", { csrf: csrf || "", enabled: want });
     setBusy(false);
     if (d && d.error) { setMsg(errLine(d.error)); return; }
     await refresh();                        // reflect the real persisted flag
@@ -259,7 +260,13 @@ function MirrorTile({ isLocal, csrf, homeNet }) {
   const C = 163.4;  // 2*pi*26
   let ringMod, sessionSub;
   if (!st) { ringMod = "off"; sessionSub = "…"; }
-  else if (!armed) { ringMod = "off"; sessionSub = "Not connected — Connect to arm the tier."; }
+  else if (!armed) {
+    // Off says which of the two is missing: a sign-in, or only the switch.
+    ringMod = "off";
+    sessionSub = !st.connected ? "Not connected — Connect to arm the tier."
+      : expired ? "Session expired — reconnect, then turn the switch on."
+      : "Connected — " + daysLeft + ". Turn the switch on to arm the tier.";
+  }
   else if (expired) { ringMod = "expired"; sessionSub = "Session expired — reconnect to keep tools live."; }
   else if (renewal === "failed") { ringMod = "low"; sessionSub = "Couldn't renew — " + daysLeft + ". Retrying."; }
   else if (renewal === "paused") { ringMod = "low"; sessionSub = "Renewal is paused while READ_ONLY is on — " + daysLeft + "."; }
@@ -281,7 +288,7 @@ function MirrorTile({ isLocal, csrf, homeNet }) {
               data-tip={statusTip} role="note" aria-label={(armed ? "Armed · tier live. " : "Off · tier hidden. ") + statusTip}>{armed ? "Armed · tier live" : "Off · tier hidden"}</div>
           </div>
           <button type="button" className={"mgbr-pill" + (armed ? " on" : "")} onClick={toggle}
-            disabled={busy || !st} title={isLocal ? "Arm or disarm the mirror" : PC_ONLY_SWITCH} aria-pressed={armed}><i /></button>
+            disabled={busy || !st} title={homeNet ? "Arm or disarm the mirror" : HOME_ONLY_SWITCH} aria-pressed={armed}><i /></button>
         </div>
 
         <div className="mgbr-ringrow">
@@ -1093,7 +1100,7 @@ export default function ControlPanelOverlay({ onClose, boot, account, tabRequest
                       <button type="button" className="mgcp-smallchip">Open…</button>
                     </div>
 
-                    <MirrorTile isLocal={isLocal} csrf={summary.csrf} homeNet={!!summary.home_network} />
+                    <MirrorTile csrf={summary.csrf} homeNet={!!summary.home_network} />
 
                     <div className="mgcp-tile mgcp-tile3">
                       <div className="mgcp-mkick">Catalog &amp; files</div>

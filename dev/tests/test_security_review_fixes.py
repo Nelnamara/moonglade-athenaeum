@@ -745,6 +745,41 @@ def test_disconnect_needs_the_token_and_the_home_network(tmp_path):
     assert not p.exists()
 
 
+def test_the_switch_needs_the_token_and_the_home_network(tmp_path, monkeypatch):
+    """The owner's ruling, 2026-12-25: the switch has the reach of Connect from PixAI and
+    Disconnect. It was the server's own machine only, so on his NAS, which has no browser, a
+    connected mirror could never be turned on."""
+    from moonglade import settings as settings_mod
+    _stored_sign_in(tmp_path)
+    monkeypatch.setattr(mirror_mod, "_jwt_usable", lambda jwt: True)
+    cli = login_client(tmp_path)
+    home, away = {"REMOTE_ADDR": "10.0.0.68"}, {"REMOTE_ADDR": "8.8.8.8"}
+    on = with_csrf(cli, {"enabled": True})
+
+    assert cli.post("/api/mirror/enable", json={"enabled": True},
+                    environ_base=home).status_code == 400
+    r = cli.post("/api/mirror/enable", json=on, environ_base=away)
+    assert r.status_code == 403 and r.get_json()["error"] == mirror_mod.SWITCH_NOT_HOME
+    assert settings_mod.mirror_to_pixai() is False, "a refused press must change nothing"
+
+    assert cli.post("/api/mirror/enable", json=on,
+                    environ_base=home).get_json() == {"enabled": True}
+    assert settings_mod.mirror_to_pixai() is True
+    r = cli.post("/api/mirror/enable", json=dict(on, enabled=False), environ_base=away)
+    assert r.status_code == 403 and settings_mod.mirror_to_pixai() is True
+    assert cli.post("/api/mirror/enable", json=dict(on, enabled=False),
+                    environ_base=home).get_json() == {"enabled": False}
+    assert settings_mod.mirror_to_pixai() is False
+
+
+def test_the_switch_is_refused_to_a_signed_out_device(tmp_path):
+    from moonglade import settings as settings_mod
+    app = create_app(tmp_path)
+    r = app.test_client().post("/api/mirror/enable", json={"enabled": True},
+                               environ_base={"REMOTE_ADDR": "10.0.0.68"})
+    assert r.status_code in (302, 401, 403) and settings_mod.mirror_to_pixai() is False
+
+
 def test_the_panel_summary_says_whether_the_viewer_is_on_the_home_network(tmp_path):
     cli = login_client(tmp_path)
     assert cli.get("/api/panel/summary").get_json()["home_network"] is True

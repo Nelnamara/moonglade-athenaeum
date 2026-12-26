@@ -20,6 +20,7 @@ git tags. Full prose notes for tagged versions live on
 - **Video and reference video now go to PixAI's current routes.** Both used to use PixAI's older route, which is gone; there is no fallback to it and no setting to go back. A video is still sent once, never retried, and a refusal never spends. (2026-12-11)
 - **Video quality opens on your saved choice.** The Video drawer opens on the Basic or Professional you last picked, and on V4.2 and V4.2 Lite it opens on Basic when you have not picked one. (2026-12-11)
 - **The Loom no longer re-uploads a frame by itself.** When PixAI refuses a frame, the shot says so and nothing more is sent; it used to quietly upload the frame again and send a second time. (2026-12-11)
+- **The Mirror to PixAI switch works from your home network.** It used to work only on the computer Moonglade runs on; now any signed-in device at home can turn it on or off, as it can already connect and disconnect. While it's off, the tile says whether you're connected instead of always "Not connected". (2026-12-25)
 
 ### Added
 - **Moonglade starts on a Mac with a double-click.** `Moonglade.command` finds Python, sets Moonglade up the first time without touching your Mac's own Python, and opens it in your browser. It keeps running when you close the window. (2026-12-11)

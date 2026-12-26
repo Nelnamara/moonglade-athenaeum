@@ -340,7 +340,7 @@ def test_api_mirror_enable_arms_only_with_a_usable_jwt(tmp_path, monkeypatch):
     usable browser JWT
     exists: arming with no live session would leave every Bridge/enhance submit hitting the
     mirror gate and refusing -- an armed toggle that can run nothing. DISARM is always allowed."""
-    from tests.conftest import login_client
+    from tests.conftest import login_client, with_csrf
     cli = login_client(tmp_path)                                # real login (real config read = auth intact)
     from moonglade import settings
     captured = {}
@@ -356,13 +356,13 @@ def test_api_mirror_enable_arms_only_with_a_usable_jwt(tmp_path, monkeypatch):
     # ARM with a usable JWT -> the flag is written True. (_jwt_usable is mocked so the gate is
     # deterministic and never depends on a real mirror_session.json on the test machine.)
     monkeypatch.setattr(mirror_mod, "_jwt_usable", lambda jwt: True)
-    d = cli.post("/api/mirror/enable", json={"enabled": True}).get_json()
+    d = cli.post("/api/mirror/enable", json=with_csrf(cli, {"enabled": True})).get_json()
     assert d["enabled"] is True and captured.get("flag") is True
 
     # ARM with NO usable JWT -> refused, and the flag is NOT written.
     captured.clear()
     monkeypatch.setattr(mirror_mod, "_jwt_usable", lambda jwt: False)
-    d = cli.post("/api/mirror/enable", json={"enabled": True}).get_json()
+    d = cli.post("/api/mirror/enable", json=with_csrf(cli, {"enabled": True})).get_json()
     assert d.get("enabled") is False
     assert "Connect the mirror first" in (d.get("error") or "")
     assert "flag" not in captured, "armed with no usable JWT still wrote the flag"
@@ -370,7 +370,7 @@ def test_api_mirror_enable_arms_only_with_a_usable_jwt(tmp_path, monkeypatch):
     # DISARM is ALWAYS allowed, even with no usable JWT -> writes False (the false-write is
     # never gated, so the owner can always turn the mirror back off).
     captured.clear()
-    d = cli.post("/api/mirror/enable", json={"enabled": False}).get_json()
+    d = cli.post("/api/mirror/enable", json=with_csrf(cli, {"enabled": False})).get_json()
     assert d["enabled"] is False and captured.get("flag") is False
 
 

@@ -467,8 +467,8 @@ from any browser and any device on your home network:
    **same PixAI account as your API key**; a tab signed in as anyone else is refused. Close
    the window when you're done.
 3. Flip the toggle to **on**. It refuses to turn on until a session is connected, and tells
-   you so. The switch only works from the server machine itself; the bookmark works from any
-   device on your home network. From another device it works only at Moonglade's `https://`
+   you so. The switch and the bookmark both work from any signed-in device on your home
+   network. From another device the bookmark works only at Moonglade's `https://`
    address, so the sign-in is always encrypted on its way across the network: make the bookmark
    from the `https://` address (the LAN discovery card shows it), and a bookmark made from an old
    `http://` address is refused with a sentence saying so (see [The Gallery → Using

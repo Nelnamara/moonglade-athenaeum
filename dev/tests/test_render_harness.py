@@ -5344,6 +5344,60 @@ def test_the_mirror_ring_reads_a_fresh_seven_day_token_as_full_and_healthy(logge
     assert "renews itself" in ring["sub"]
 
 
+@pytest.mark.parametrize("status, says", [
+    ({"connected": False, "days_left": None, "left_s": None}, "Not connected"),
+    ({"connected": True, "days_left": 6, "left_s": 6 * 86400 + 600},
+     "Connected — 6 days left. Turn the switch on"),
+    ({"connected": True, "days_left": -1, "left_s": -600}, "Session expired"),
+], ids=["no-sign-in", "connected", "expired"])
+def test_the_mirror_tile_says_what_is_missing_while_it_is_off(logged_in_page, status, says):
+    """The owner's NAS, 2026-12-25: signed in with 6 days left and the switch off, the tile
+    said "Not connected"."""
+    page = logged_in_page(**DESKTOP)
+    page.route("**/*pixai.art/**", lambda route: route.abort())
+    page.route("**/api/mirror/status", lambda route: route.fulfill(
+        status=200, content_type="application/json", body=json.dumps(dict(
+            {"enabled": False, "span_s": 7 * 86400, "renewal": {"state": "off"}}, **status))))
+    _visit(page, "/")
+    page.wait_for_selector("header")
+    _open_panel(page)
+    page.wait_for_selector(".mgbr-pill:not([disabled])")
+    assert says in page.locator(".mgbr-session-sub").inner_text()
+    assert "off" in page.locator(".mgbr-ring").get_attribute("class").split()
+
+
+def test_a_device_on_the_home_network_can_press_the_mirror_switch(logged_in_page):
+    """Not the server's own machine (panel_is_local False), but at home: the press is sent,
+    with the session's token, and the tile shows what the server then says."""
+    page = logged_in_page(**DESKTOP)
+    page.route("**/*pixai.art/**", lambda route: route.abort())
+    state, sent = {"enabled": False}, []
+
+    def summary(route):
+        doc = route.fetch().json()
+        doc.update(panel_is_local=False, home_network=True)
+        route.fulfill(status=200, content_type="application/json", body=json.dumps(doc))
+
+    def enable(route):
+        sent.append(route.request.post_data_json)
+        state["enabled"] = sent[-1]["enabled"]
+        route.fulfill(status=200, content_type="application/json", body=json.dumps(state))
+
+    page.route("**/api/panel/summary*", summary)
+    page.route("**/api/mirror/enable", enable)
+    page.route("**/api/mirror/status", lambda route: route.fulfill(
+        status=200, content_type="application/json", body=json.dumps(dict(
+            state, connected=True, days_left=6, left_s=6 * 86400 + 600, span_s=7 * 86400,
+            renewal={"state": "ok"}))))
+    _visit(page, "/")
+    page.wait_for_selector("header")
+    _open_panel(page)
+    page.wait_for_selector(".mgbr-pill:not([disabled])")
+    page.locator(".mgbr-pill").click()
+    page.wait_for_selector(".mgbr-tile.armed")
+    assert len(sent) == 1 and sent[0]["enabled"] is True and sent[0]["csrf"]
+
+
 def test_the_mirror_ring_turns_peach_only_when_a_renewal_failed(logged_in_page):
     """The peach rung moved from "7 days or fewer" to "a renewal failed or cannot run": the
     same days, with the renewal reported failed, paint peach and say so."""
