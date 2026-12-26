@@ -2885,6 +2885,33 @@ ${"=".repeat(48)}
     };
   };
 
+  // src/loom-timeline-core.js
+  var num4 = (v) => {
+    const n = Number(v);
+    return Number.isFinite(n) ? n : null;
+  };
+  var timelinePlan = (project) => {
+    const shots = [], skipped = [];
+    (project && Array.isArray(project.acts) ? flat(project) : []).forEach((e) => {
+      const v = selectedTakeView(e.c);
+      if (!v || !v.mid) {
+        skipped.push(e.code);
+        return;
+      }
+      shots.push({
+        mid: String(v.mid),
+        code: e.code,
+        title: String(e.c.title || ""),
+        act: String(e.a && e.a.name || ""),
+        in: num4(v.trimIn) || 0,
+        out: v.trimOut != null ? num4(v.trimOut) : null,
+        crop: v.crop || null,
+        own_audio: hasOwnAudio(e.c, project)
+      });
+    });
+    return { shots, skipped };
+  };
+
   // src/loom-shots-core.js
   var SHOT_TITLE_MAX = 60;
   var SHOT_SECONDS = 5;
@@ -3140,9 +3167,9 @@ ${"=".repeat(48)}
     if (!c) return [];
     const parts = c.split("\xB7");
     if (parts.length !== 2) return [c];
-    const [act, num5] = parts;
-    const bare = /^\d+$/.test(num5) ? String(Number(num5)) : num5;
-    return Array.from(/* @__PURE__ */ new Set([act + "\xB7" + num5, act + num5, act + bare]));
+    const [act, num6] = parts;
+    const bare = /^\d+$/.test(num6) ? String(Number(num6)) : num6;
+    return Array.from(/* @__PURE__ */ new Set([act + "\xB7" + num6, act + num6, act + bare]));
   };
   var findFields = (entry, project) => {
     const c = entry && entry.c || {};
@@ -3195,7 +3222,7 @@ ${"=".repeat(48)}
   var RIBBON_DE_THRESHOLD = 25;
   var RIBBON_FPS = 24;
   var RIBBON_GRID = { w: 32, h: 18 };
-  var num4 = (v) => {
+  var num5 = (v) => {
     const n = Number(v);
     return Number.isFinite(n) ? n : null;
   };
@@ -3209,14 +3236,14 @@ ${"=".repeat(48)}
       const aAt = A.v.trimOut != null ? A.v.trimOut : A.v.dur != null ? A.v.dur : null;
       out.push({
         key: A.e.c.id + ">" + B.e.c.id,
-        a: { cardId: A.e.c.id, code: A.e.code, mid: String(A.v.mid), take: A.v.n, at: aAt == null ? null : num4(aAt) || 0 },
-        b: { cardId: B.e.c.id, code: B.e.code, mid: String(B.v.mid), take: B.v.n, at: num4(B.v.trimIn) || 0 },
+        a: { cardId: A.e.c.id, code: A.e.code, mid: String(A.v.mid), take: A.v.n, at: aAt == null ? null : num5(aAt) || 0 },
+        b: { cardId: B.e.c.id, code: B.e.code, mid: String(B.v.mid), take: B.v.n, at: num5(B.v.trimIn) || 0 },
         stale: anchorState(B.e.c, map) === "stale"
       });
     }
     return out;
   };
-  var frameUrl = (mid, at) => "/api/loom/frame?mid=" + encodeURIComponent(String(mid || "")) + (at == null ? "&end=1" : "&at=" + (Math.round(Math.max(0, num4(at) || 0) * RIBBON_FPS) / RIBBON_FPS).toFixed(4));
+  var frameUrl = (mid, at) => "/api/loom/frame?mid=" + encodeURIComponent(String(mid || "")) + (at == null ? "&end=1" : "&at=" + (Math.round(Math.max(0, num5(at) || 0) * RIBBON_FPS) / RIBBON_FPS).toFixed(4));
   var toLinear = (c) => {
     const v = c / 255;
     return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
@@ -3917,7 +3944,7 @@ ${"=".repeat(48)}
     function round4(n) {
       return Math.round(n * 1e4) / 1e4;
     }
-    function num5(n) {
+    function num6(n) {
       return String(round4(n));
     }
     function get(id) {
@@ -3989,9 +4016,9 @@ ${"=".repeat(48)}
     function gradientCss(layer, angle) {
       var a = angle == null ? DEFAULT_ANGLE_DEG : angle;
       var parts = layer.stops.map(function(s) {
-        return s.color + " " + num5(s.position * 100) + "%";
+        return s.color + " " + num6(s.position * 100) + "%";
       });
-      return "linear-gradient(" + num5(a) + "deg, " + parts.join(", ") + ")";
+      return "linear-gradient(" + num6(a) + "deg, " + parts.join(", ") + ")";
     }
     function gradientEndpoints(w, h, angle) {
       var a = angle == null ? DEFAULT_ANGLE_DEG : angle;
@@ -4014,9 +4041,9 @@ ${"=".repeat(48)}
       var p = resolve(idOrRecipe).image_parameters;
       if (!p) return "";
       var out = [];
-      if (p.brightness) out.push("brightness(" + num5(1 + p.brightness) + ")");
-      if (p.contrast) out.push("contrast(" + num5(1 + p.contrast) + ")");
-      if (p.saturation) out.push("saturate(" + num5(1 + p.saturation) + ")");
+      if (p.brightness) out.push("brightness(" + num6(1 + p.brightness) + ")");
+      if (p.contrast) out.push("contrast(" + num6(1 + p.contrast) + ")");
+      if (p.saturation) out.push("saturate(" + num6(1 + p.saturation) + ")");
       return out.join(" ");
     }
     function swatchLayers(idOrRecipe) {
@@ -15871,7 +15898,7 @@ label.lv-libaddbtn:hover{color:var(--lavender);}
       "\u25BE"
     ), projMenu && /* @__PURE__ */ React.createElement("div", { className: "sb-projveil", onClick: () => setProjMenu(false) }), projMenu && /* @__PURE__ */ React.createElement("div", { className: "sb-projpop" }, /* @__PURE__ */ React.createElement("div", { className: "sb-projpoph" }, "Storyboards"), /* @__PURE__ */ React.createElement("div", { className: "sb-projlist" }, projList.map((pr) => /* @__PURE__ */ React.createElement("div", { key: pr.id, className: "sb-projitem" + (pr.id === activeId ? " on" : "") }, /* @__PURE__ */ React.createElement("button", { className: "sb-projopen", onClick: () => openProject(pr.id), title: "Open this storyboard" }, /* @__PURE__ */ React.createElement("b", null, pr.name || "Untitled"), /* @__PURE__ */ React.createElement("span", null, pr.shots, " shot", pr.shots === 1 ? "" : "s")), /* @__PURE__ */ React.createElement("button", { className: "sb-projx", title: "Delete", onClick: () => deleteProject(pr.id) }, "\u2715")))), /* @__PURE__ */ React.createElement("div", { className: "sb-projacts" }, /* @__PURE__ */ React.createElement("button", { className: "sb-btn sm", onClick: newProject }, "+ New"), /* @__PURE__ */ React.createElement("button", { className: "sb-btn sm ghost", onClick: duplicateProject }, "\u29C9 Duplicate")), extra));
   }
-  function ExportMenu({ exportAll, exportJSON, exportBundle, importBackup, bundling, openEdl }) {
+  function ExportMenu({ exportAll, exportJSON, exportBundle, importBackup, bundling, openEdl, exportTimeline, timelineBusy }) {
     const [open2, setOpen2] = useState2(false);
     useEffect2(() => {
       if (!open2) return;
@@ -15928,6 +15955,18 @@ label.lv-libaddbtn:hover{color:var(--lavender);}
       },
       "Edit decision list ",
       /* @__PURE__ */ React.createElement("small", null, ".edl + .csv")
+    ), exportTimeline && /* @__PURE__ */ React.createElement(
+      "button",
+      {
+        className: "sb-exportitem",
+        disabled: timelineBusy,
+        onClick: () => {
+          exportTimeline();
+          setOpen2(false);
+        },
+        title: "The cut as an iMovie project: every rendered shot in order with its trim and a named marker, the whole clips, and the music"
+      },
+      timelineBusy ? "Building the timeline\u2026" : /* @__PURE__ */ React.createElement(React.Fragment, null, "Timeline for iMovie ", /* @__PURE__ */ React.createElement("small", null, ".zip"))
     ), /* @__PURE__ */ React.createElement("div", { className: "sb-exportdiv" }), /* @__PURE__ */ React.createElement(
       "label",
       {
@@ -16084,6 +16123,8 @@ label.lv-libaddbtn:hover{color:var(--lavender);}
     anchorWork,
     // Session P, Stage B1: the EDL panel's opener (P4) and the music bed's board edits (P3).
     openEdl,
+    exportTimeline,
+    timelineBusy,
     bedApi,
     // Session P, Stage B2: the cast library (P7) -- its view and its owner actions.
     castApi,
@@ -16139,7 +16180,9 @@ label.lv-libaddbtn:hover{color:var(--lavender);}
         exportBundle,
         bundling,
         importBackup,
-        openEdl
+        openEdl,
+        exportTimeline,
+        timelineBusy
       }
     );
     const acct = useAccountLine(spendLandedKey(genState, genImgState, genEditState, genRefState, genFixState), String(selShot || ""));
@@ -23533,6 +23576,46 @@ ${emptyPromptShots.length} shot(s) have no prompt text yet: ${emptyPromptShots.m
         setEdlBusy(false);
       }
     };
+    const [timelineBusy, setTimelineBusy] = useState2(false);
+    const exportTimeline = async () => {
+      const { shots } = timelinePlan(project);
+      if (!shots.length) {
+        alert("No rendered shots to export yet \u2014 render one first.");
+        return;
+      }
+      const bed = bedOf(project);
+      setTimelineBusy(true);
+      try {
+        const r = await fetch("/api/loom/export-timeline", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            csrf: await loomCsrf(),
+            name: project.name,
+            shots,
+            ...bed ? { bed: { file: bed.file, name: bed.name, db: bed.db } } : {}
+          })
+        });
+        if (!r.ok) {
+          const d = await r.json().catch(() => ({}));
+          alert("The iMovie timeline didn't export: " + (d.error || r.status));
+          return;
+        }
+        const missing = Number(r.headers.get("X-Timeline-Missing-Count") || 0);
+        const named = /filename="([^"]+)"/.exec(r.headers.get("Content-Disposition") || "");
+        const url = URL.createObjectURL(await r.blob());
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = named ? named[1] : "storyboard for iMovie.zip";
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1e3);
+        if (window.Toast) window.Toast.show(missing ? { kind: "err", sticky: true, title: "Exported, " + missing + " item(s) left out", msg: "The zip's MISSING.txt names them and says why." } : { kind: "ok", sticky: true, title: "Timeline exported", msg: "Unzip it, then right-click the .fcpxml file and open it with iMovie. The steps are in the zip." });
+      } catch (e) {
+        alert("The iMovie timeline didn't export \u2014 network error.");
+      } finally {
+        setTimelineBusy(false);
+      }
+    };
     return {
       seq: seq3,
       seqMix,
@@ -23553,7 +23636,9 @@ ${emptyPromptShots.length} shot(s) have no prompt text yet: ${emptyPromptShots.m
       openEdl,
       closeEdl,
       exportEdl,
-      edlBusy
+      edlBusy,
+      exportTimeline,
+      timelineBusy
     };
   }
   var FRAME_THUMBS_CHECKED = /* @__PURE__ */ new Set();
@@ -23775,7 +23860,9 @@ ${emptyPromptShots.length} shot(s) have no prompt text yet: ${emptyPromptShots.m
       openEdl,
       closeEdl,
       exportEdl,
-      edlBusy
+      edlBusy,
+      exportTimeline,
+      timelineBusy
     } = useExportPipeline(project, thumbs);
     const importCollection = (items, cname) => {
       setImportOpen(false);
@@ -23938,6 +24025,8 @@ ${emptyPromptShots.length} shot(s) have no prompt text yet: ${emptyPromptShots.m
         exportBundle,
         bundling,
         openEdl,
+        exportTimeline,
+        timelineBusy,
         bedApi,
         importBackup,
         setImportOpen,

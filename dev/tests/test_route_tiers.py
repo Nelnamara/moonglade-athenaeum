@@ -234,6 +234,7 @@ TIER_SNAPSHOT = [
     "/api/loom/export-edl [POST] LOGIN",     # Session P (P4): the editor handoff zip
     "/api/loom/export-file [GET] LOGIN",
     "/api/loom/export-status [GET] LOGIN",
+    "/api/loom/export-timeline [POST] LOGIN",   # the iMovie timeline zip: local clips, never PixAI
     "/api/loom/frame [GET] LOGIN",           # Session P (P9): a local still for the ribbon, no upload
     "/api/loom/frame-thumbs [POST] LOGIN",   # GitHub #62: fills a missing frame thumbnail once, read-only
     "/api/loom/generate [POST] LOGIN",

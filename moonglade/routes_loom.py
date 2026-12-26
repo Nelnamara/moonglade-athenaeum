@@ -1277,7 +1277,8 @@ def register(app, ctx):
     # A leftover from an export whose download never closed (a client abort, a Windows file
     # handle) is swept on the next start once it is an hour old (review F18).
     try:
-        for _old in (_loom_exports_dir.glob("*.zip") if _loom_exports_dir.is_dir() else []):
+        for _old in ([f for f in _loom_exports_dir.iterdir() if f.suffix in (".zip", ".m4a")]
+                     if _loom_exports_dir.is_dir() else []):
             try:
                 if time.time() - _old.stat().st_mtime > LOOM_EXPORT_SWEEP_AGE_S:
                     _old.unlink()
@@ -1285,6 +1286,27 @@ def register(app, ctx):
                 pass
     except OSError:
         pass
+
+    def _loom_zip_answer(zpath, stem, missing_header, missing):
+        """The finished zip as a download that deletes itself.
+
+        Streamed from the temp file by a plain generator rather than send_file: a send_file
+        response is "direct passthrough", and Werkzeug then never runs call_on_close -- the
+        zip would outlive every download. Here the response's close() (the download ended,
+        or the client went away) deletes it; the start-up sweep takes any a crash left."""
+        from flask import Response
+        from moonglade.loom_files import _unlink_quiet
+
+        def _stream():
+            with open(str(zpath), "rb") as fh:
+                for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+                    yield chunk
+        resp = Response(_stream(), mimetype="application/zip")
+        resp.headers["Content-Disposition"] = 'attachment; filename="%s.zip"' % stem
+        resp.headers["Content-Length"] = str(zpath.stat().st_size)
+        resp.headers[missing_header] = str(len(missing))
+        resp.call_on_close(lambda: _unlink_quiet(zpath))
+        return resp
 
     @app.route("/api/loom/export-edl", methods=["POST"])
     @tier(LOGIN)
@@ -1357,22 +1379,132 @@ def register(app, ctx):
         except OSError as e:
             _unlink_quiet(zpath)
             return jsonify({"error": _redact_host_paths(str(e))[:160]}), 500
-        # Streamed from the temp file by a plain generator rather than send_file: a send_file
-        # response is "direct passthrough", and Werkzeug then never runs call_on_close -- the
-        # zip would outlive every download. Here the response's close() (the download ended,
-        # or the client went away) deletes it; the start-up sweep takes any a crash left.
-        from flask import Response
+        return _loom_zip_answer(zpath, stem, "X-Edl-Missing-Count", missing)
 
-        def _stream():
-            with open(str(zpath), "rb") as fh:
-                for chunk in iter(lambda: fh.read(1024 * 1024), b""):
-                    yield chunk
-        resp = Response(_stream(), mimetype="application/zip")
-        resp.headers["Content-Disposition"] = 'attachment; filename="%s.zip"' % stem
-        resp.headers["Content-Length"] = str(zpath.stat().st_size)
-        resp.headers["X-Edl-Missing-Count"] = str(len(missing))
-        resp.call_on_close(lambda: _unlink_quiet(zpath))
-        return resp
+    # ==== THE iMOVIE TIMELINE EXPORT ==========================================================
+    # One zip: a timeline file iMovie opens as a project (moonglade/loom_timeline.py), every
+    # rendered shot's whole clip under a numbered name, the music when there is some, a page on
+    # how to open it, and MISSING.txt for what could not go in. Clips are copied as they are;
+    # nothing is rendered. Local files only; never PixAI.
+    @app.route("/api/loom/export-timeline", methods=["POST"])
+    @tier(LOGIN)
+    def api_loom_export_timeline():
+        """{csrf, name, shots: [{mid, code, title, act, in, out, crop, own_audio}], bed?: {file,
+        name, db}} -> a zip download. The names inside are made here from the number, the code
+        and a cleaned title, never taken from the caller."""
+        from concurrent.futures import ThreadPoolExecutor
+        from moonglade import loom_timeline as _tl
+        from moonglade.loom_files import (LOOM_EDL_MAX_CLIPS, LOOM_MEDIA_ID_RE, _unlink_quiet,
+                                          loom_edl_zip_stem)
+        import uuid
+        import zipfile
+        user = str(session.get("user") or "")
+        if not user:
+            return jsonify({"error": "not logged in"}), 401
+        body = request.get_json(silent=True) or {}
+        if not _check_csrf(body):
+            return jsonify({"error": "Your session expired. Reload the page and try again."}), 403
+        if not _media_tools.ffprobe_path():
+            return jsonify({"error": "This export needs ffprobe to measure the clips. It comes with the full "
+                                     "ffmpeg download; install that where Moonglade runs, then restart Moonglade."}), 400
+        asked = body.get("shots")
+        if not isinstance(asked, list) or not asked or len(asked) > LOOM_EDL_MAX_CLIPS:
+            return jsonify({"error": "There are no rendered shots to export."}), 400
+
+        def _num(v):
+            f = float(v)
+            if not math.isfinite(f):
+                raise ValueError("not a number")
+            return f
+        shots = []
+        for i, s in enumerate(asked, 1):
+            try:
+                mid = str(s.get("mid") or "")
+                if not LOOM_MEDIA_ID_RE.match(mid):
+                    raise ValueError("bad id")
+                tin = max(0.0, _num(s.get("in") or 0))
+                tout = None if s.get("out") is None else max(0.0, _num(s["out"]))
+                crop = None
+                if isinstance(s.get("crop"), dict):
+                    # the same bounds the local cut keeps a crop to
+                    c = s["crop"]
+                    x, y = (min(max(_num(c.get(k) or 0), 0.0), 1.0) for k in ("x", "y"))
+                    w, h = min(_num(c.get("w") or 0), 1.0 - x), min(_num(c.get("h") or 0), 1.0 - y)
+                    if w > 0.05 and h > 0.05 and (w < 0.99 or h < 0.99 or x > 0.01 or y > 0.01):
+                        crop = {"x": x, "y": y, "w": w, "h": h}
+            except (AttributeError, TypeError, ValueError):
+                return jsonify({"error": "Shot %d's details couldn't be read." % i}), 400
+            label, stem = _tl.shot_names(i, len(asked), s.get("code"), s.get("title"))
+            shots.append({"mid": mid, "label": label, "stem": stem, "act": s.get("act"), "tin": tin,
+                          "tout": tout, "crop": crop, "own_audio": bool(s.get("own_audio"))})
+        bed = body.get("bed") if isinstance(body.get("bed"), dict) else None
+        bed_path = None
+        if bed:
+            bed_path = _loom_bed_path(user, bed.get("file"))
+            if bed_path is None:
+                return jsonify({"error": "That music bed isn't in your beds folder."}), 400
+
+        missing, ready = [], []
+        for s in shots:
+            p = _loom_complete_clip(s["mid"])
+            if p is None:
+                missing.append("%s  (no complete file for this clip in the library)" % s["label"])
+            elif p.suffix.lower() not in _tl.CLIP_EXTS:
+                missing.append("%s  (iMovie can't read a %s file)" % (s["label"], p.suffix.lower()))
+            else:
+                s["path"], s["file"] = p, s["stem"] + p.suffix.lower()
+                ready.append(s)
+        # Each clip is measured once, a few at a time: half a second each on a small NAS.
+        paths = {str(s["path"]): s["path"] for s in ready}
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            measured = dict(zip(paths, pool.map(_tl.probe_clip, paths.values())))
+        for s in ready:
+            s["clip"] = measured[str(s["path"])]
+            if s["clip"] is None:
+                missing.append("%s  (its file couldn't be measured; it may be damaged)" % s["label"])
+        ready = [s for s in ready if s["clip"]]
+        if not ready:
+            return jsonify({"error": "None of this storyboard's clips are in the library here, so there is "
+                                     "nothing to put on a timeline."}), 400
+
+        _loom_exports_dir.mkdir(parents=True, exist_ok=True)
+        zid = uuid.uuid4().hex
+        zpath, converted = _loom_exports_dir / (zid + ".zip"), _loom_exports_dir / (zid + ".m4a")
+        stem = loom_edl_zip_stem(body.get("name"))
+        try:
+            music, music_path = None, bed_path
+            if bed_path is not None:
+                ext = bed_path.suffix.lstrip(".").lower()
+                if ext not in _tl.MUSIC_AS_IS:
+                    r = _media_tools.run_ffmpeg(["-y", "-v", "error", "-i", str(bed_path), "-vn", "-c:a", "aac",
+                                                 "-b:a", "256k", str(converted)], timeout=_media_tools.REMUX_TIMEOUT)
+                    music_path, ext = (converted if r.ok else None), "m4a"
+                info = _tl.probe_music(music_path) if music_path is not None else None
+                label = _tl.clean_text(re.sub(r"\.[A-Za-z0-9]{1,5}$", "", str(bed.get("name") or ""))) or "Music"
+                if info is None:
+                    missing.append("Music: %s  (iMovie can't read this file, and it couldn't be converted)" % label)
+                else:
+                    try:
+                        db = _num(bed.get("db", -8))
+                    except (TypeError, ValueError):
+                        db = -8.0
+                    music = {"label": label, "file": "Music." + ext, "info": info, "db": db}
+            text = _tl.build_fcpxml(body.get("name"), ready, music)
+            with zipfile.ZipFile(str(zpath), "w", zipfile.ZIP_STORED) as z:
+                z.writestr(stem + ".fcpxml", text)
+                z.writestr("How to open this.txt", _tl.HOW_TO)
+                for s in ready:
+                    z.write(str(s["path"]), arcname=_tl.CLIP_DIR + "/" + s["file"])
+                if music:
+                    z.write(str(music_path), arcname=_tl.MUSIC_DIR + "/" + music["file"])
+                if missing:
+                    z.writestr("MISSING.txt", "These are not in the timeline:\r\n\r\n" + "\r\n".join(missing) + "\r\n")
+        except OSError as e:
+            _unlink_quiet(zpath)
+            return jsonify({"error": _redact_host_paths(str(e))[:160]}), 500
+        finally:
+            _unlink_quiet(converted)
+        return _loom_zip_answer(zpath, stem + " for iMovie", "X-Timeline-Missing-Count", missing)
 
     # ==== "AS SHOTS, IN ORDER" (Session P, P5) ===================================================
     @app.route("/api/loom/prompts")

@@ -95,6 +95,7 @@ import {
   cutSegments, bedPlan, bedAutomation, bedDbAt, peaksToBuckets, peakAt, cutStatusLine, unreadableBedsNote,
 } from "./src/loom-bed-core.js";
 import { edlPlan, bedZipName } from "./src/loom-edl-core.js";
+import { timelinePlan } from "./src/loom-timeline-core.js";
 import { shotsFromPictures, hasShotsAct, appendShotsAct, shotsActName, FROM_SELECTION } from "./src/loom-shots-core.js";
 // Session P, Stage B2 (NOTES P7): the cast library -- one account-side value, each storyboard's
 // ticks, and the tick / untick / edit patches. Pure, like the modules above.
@@ -1605,7 +1606,7 @@ function ProjectSwitcher({ api, name, extra }) {
 // existing exportJSON), and Full bundle (.zip -- the same JSON plus the actual referenced
 // media files, for sharing with someone who doesn't share your catalog). Restore accepts
 // either file back; importBackup sniffs which one it got.
-function ExportMenu({ exportAll, exportJSON, exportBundle, importBackup, bundling, openEdl }) {
+function ExportMenu({ exportAll, exportJSON, exportBundle, importBackup, bundling, openEdl, exportTimeline, timelineBusy }) {
   const [open, setOpen] = useState(false);
   // Escape closes it -- same reason as ProjectSwitcher above: this menu reuses .sb-projveil.
   useEffect(() => {
@@ -1637,6 +1638,12 @@ function ExportMenu({ exportAll, exportJSON, exportBundle, importBackup, bundlin
             <button className="sb-exportitem sb-exportedl" onClick={() => { openEdl(); setOpen(false); }}
               title="A CMX3600 edit decision list and a CSV for a desktop editor, with each shot's selected take — previewed first">
               Edit decision list <small>.edl + .csv</small></button>
+          )}
+          {exportTimeline && (
+            <button className="sb-exportitem" disabled={timelineBusy}
+              onClick={() => { exportTimeline(); setOpen(false); }}
+              title="The cut as an iMovie project: every rendered shot in order with its trim and a named marker, the whole clips, and the music">
+              {timelineBusy ? "Building the timeline…" : <>Timeline for iMovie <small>.zip</small></>}</button>
           )}
           <div className="sb-exportdiv" />
           <label className="sb-exportitem" style={{ cursor: "pointer" }}
@@ -1704,7 +1711,7 @@ function LoomV2({ project, setCard, setAssets, entries, durOf, scale, selShot, s
   // the takes strip, the take list and the stale-anchor box call useTakeActions' board edits.
   generateShot, selectTakeOnCard, deleteTakeOnCard, reuseTakeSettings, reanchorShot, keepAnchor, anchorWork,
   // Session P, Stage B1: the EDL panel's opener (P4) and the music bed's board edits (P3).
-  openEdl, bedApi,
+  openEdl, exportTimeline, timelineBusy, bedApi,
   // Session P, Stage B2: the cast library (P7) -- its view and its owner actions.
   castApi,
   // draftCard/draftTarget/draftAttachedInfo used to be LoomV2's own useState triple (a
@@ -1754,7 +1761,8 @@ function LoomV2({ project, setCard, setAssets, entries, durOf, scale, selShot, s
   // docked left (see the .lv-topend comment in the bar).
   const exportMenu = (
     <ExportMenu exportAll={exportAll} exportJSON={exportJSON} exportBundle={exportBundle}
-      bundling={bundling} importBackup={importBackup} openEdl={openEdl} />
+      bundling={bundling} importBackup={importBackup} openEdl={openEdl}
+      exportTimeline={exportTimeline} timelineBusy={timelineBusy} />
   );
   // credits/cards for the inline balance line: re-read on a bind and whenever a spend lands
   const acct = useAccountLine(spendLandedKey(genState, genImgState, genEditState, genRefState, genFixState), String(selShot || ""));
@@ -10408,10 +10416,36 @@ function useExportPipeline(project, thumbs) {
     finally { setEdlBusy(false); }
   };
 
+  /* THE iMOVIE TIMELINE. The board says what is in the cut (loom-timeline-core.js); the server
+     measures the clips, writes the timeline and zips it with them. Nothing is rendered and
+     nothing reaches PixAI -- a root of loom-no-auto-render.test.js. */
+  const [timelineBusy, setTimelineBusy] = useState(false);
+  const exportTimeline = async () => {
+    const { shots } = timelinePlan(project);
+    if (!shots.length) { alert("No rendered shots to export yet — render one first."); return; }
+    const bed = bedOf(project);
+    setTimelineBusy(true);
+    try {
+      const r = await fetch("/api/loom/export-timeline", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ csrf: await loomCsrf(), name: project.name, shots,
+          ...(bed ? { bed: { file: bed.file, name: bed.name, db: bed.db } } : {}) }) });
+      if (!r.ok) { const d = await r.json().catch(() => ({})); alert("The iMovie timeline didn't export: " + (d.error || r.status)); return; }
+      const missing = Number(r.headers.get("X-Timeline-Missing-Count") || 0);
+      const named = /filename="([^"]+)"/.exec(r.headers.get("Content-Disposition") || "");
+      const url = URL.createObjectURL(await r.blob());
+      const a = document.createElement("a"); a.href = url; a.download = named ? named[1] : "storyboard for iMovie.zip"; a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      if (window.Toast) window.Toast.show(missing
+        ? { kind: "err", sticky: true, title: "Exported, " + missing + " item(s) left out", msg: "The zip's MISSING.txt names them and says why." }
+        : { kind: "ok", sticky: true, title: "Timeline exported", msg: "Unzip it, then right-click the .fcpxml file and open it with iMovie. The steps are in the zip." });
+    } catch (e) { alert("The iMovie timeline didn't export — network error."); }
+    finally { setTimelineBusy(false); }
+  };
+
   return { seq, seqMix, exp, playSequence, exportCut, cancelExport, closeExport, closeSequence,
     exportAll, exportJSON, exportBundle, bundling,
     bundleMissing, closeBundleMissing: () => setBundleMissing(null),
-    edlView, setEdlView, openEdl, closeEdl, exportEdl, edlBusy };
+    edlView, setEdlView, openEdl, closeEdl, exportEdl, edlBusy, exportTimeline, timelineBusy };
 }
 
 /* FRAMES SPLICED BEFORE 3.15.0 (GitHub #62). A frame spliced before 3.15.0 has no thumbnail
@@ -10558,7 +10592,7 @@ export default function App() {
   const { seq, seqMix, exp, playSequence, exportCut, cancelExport, closeExport, closeSequence,
     exportAll, exportJSON, exportBundle, bundling,
     bundleMissing, closeBundleMissing,
-    edlView, setEdlView, openEdl, closeEdl, exportEdl, edlBusy } = useExportPipeline(project, thumbs);
+    edlView, setEdlView, openEdl, closeEdl, exportEdl, edlBusy, exportTimeline, timelineBusy } = useExportPipeline(project, thumbs);
 
   // Import a whole gallery collection as reusable @image references (media_id kept
   // -> free reference at generate time). Tags continue from the current max @imageN.
@@ -10655,7 +10689,7 @@ export default function App() {
           batching={batching} batchGenerate={batchGenerate} batchTally={batchTally}
           addRef={addRef} setRef={setRef} delRef={delRef}
           exportAll={exportAll} exportJSON={exportJSON} exportBundle={exportBundle} bundling={bundling}
-          openEdl={openEdl} bedApi={bedApi}
+          openEdl={openEdl} exportTimeline={exportTimeline} timelineBusy={timelineBusy} bedApi={bedApi}
           importBackup={importBackup} setImportOpen={setImportOpen} copyShot={copyShot} setLook={setLook} setDraft={setDraft} splitShot={splitShot}
           onVideoSubmit={onVideoSubmit} onVideoResult={onVideoResult} onVideoError={onVideoError}
           onVideoSlow={onVideoSlow} onVideoPaused={onVideoPaused} pollShot={pollShot}

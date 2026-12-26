@@ -425,6 +425,8 @@ const ROOTS = [
   "pickBed", "setBedLevel", "removeBed", "sweepUnusedBeds",
   // Stage B1 -- P4, the editor handoff: the EDL panel's plan and its zip download.
   "openEdl", "exportEdl",
+  // the iMovie timeline: the board's shot list and its zip download.
+  "exportTimeline",
   // Stage B1 -- P5, a collection as ordered shots: the /loom?shots= hand-off.
   "adoptShotsHandoff",
   // Stage B2 -- P7, the cast library: opening the Library view (a read), tick / untick, an edit
@@ -777,6 +779,8 @@ describe("the pure modules can reach nothing", () => {
     // Stage B1: the EDL plan reads the ★ take through loom-takes-core.js's selectedTakeView
     // (review F9) and the board through loom-core.js -- exactly those two (BUILD-w5-p §4).
     ["src/loom-edl-core.js", ["./loom-core.js", "./loom-takes-core.js"]],
+    // the iMovie timeline's shot list: the board, the ★ take, and the one "own audio" rule
+    ["src/loom-timeline-core.js", ["./loom-core.js", "./loom-takes-core.js", "./loom-bed-core.js"]],
     // the collection -> shots builder: loom-core.js's newCardShape only
     ["src/loom-shots-core.js", ["./loom-core.js"]],
     // the music bed's rules and timing: the ★ take's settings, for "own audio"

@@ -33,6 +33,8 @@ git tags. Full prose notes for tagged versions live on
 - **A signed-out device says so.** A device whose sign-in was ended elsewhere lands on the sign-in page with one line, "This device was signed out. Sign in again to continue." (2026-11-23)
 - **Get the prompt back from a failed run.** Open a failed run in Activity and its whole prompt is there, read from PixAI, with a Copy button. (2026-12-23)
 
+- **Open a storyboard in iMovie.** The Loom's Export menu has a new line, Timeline for iMovie. It downloads a zip that opens in iMovie on a Mac as a project: every rendered shot in order, with its trim still adjustable and a marker giving its number, shot code, name and act. The whole clips are inside, numbered the same way, with the music when there is some. (2026-12-26)
+
 ### Fixed
 - **V4.2 videos made from reference images now name their shape.** With the shape on Auto, Moonglade sent PixAI nothing where PixAI's own site sends "adaptive". (2026-12-23)
 - **The Loom says when a prompt names a picture that isn't attached.** A prompt with @image3 and two pictures used to go out without a word; now it asks first, and Generate all names the shot. (2026-12-23)

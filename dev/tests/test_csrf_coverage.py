@@ -285,6 +285,7 @@ _LANE_PREFIXES = ("/api/recipes", "/api/train", "/api/help", "/api/account/prefs
                   "/api/loom/submit-abandon",
                   # Session P, Stage B1: the music bed, the EDL export, the manual order
                   "/api/loom/bed", "/api/loom/beds", "/api/loom/export-edl", "/api/collections/order",
+                  "/api/loom/export-timeline",
                   # GitHub #62: the Loom fills a missing frame thumbnail
                   "/api/loom/frame-thumbs")
 
@@ -308,7 +309,7 @@ def test_every_lane_post_checks_the_token_with_zero_debt(app):
     assert {"/api/curate [POST]", "/api/curate/restore [POST]",
             "/api/collections/manage [POST]"} <= checked, sorted(checked)
     assert {"/api/loom/bed [POST]", "/api/loom/beds/sweep [POST]",
-            "/api/loom/export-edl [POST]", "/api/collections/order [POST]",
+            "/api/loom/export-edl [POST]", "/api/loom/export-timeline [POST]", "/api/collections/order [POST]",
             "/api/loom/frame-thumbs [POST]"} <= checked, sorted(checked)
 
 
