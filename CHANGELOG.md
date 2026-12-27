@@ -16,6 +16,8 @@ git tags. Full prose notes for tagged versions live on
 
 ## [Unreleased]
 
+## [3.24.0] - 2026-12-26 — Far Afield
+
 ### Changed
 - **Video and reference video now go to PixAI's current routes.** Both used to use PixAI's older route, which is gone; there is no fallback to it and no setting to go back. A video is still sent once, never retried, and a refusal never spends. (2026-12-11)
 - **Video quality opens on your saved choice.** The Video drawer opens on the Basic or Professional you last picked, and on V4.2 and V4.2 Lite it opens on Basic when you have not picked one. (2026-12-11)
@@ -32,7 +34,6 @@ git tags. Full prose notes for tagged versions live on
 - **The LAN card's QR shows whenever this PC has a home-network address**, not only while its name is broadcast, with the address under it. It carries only the address. (2026-11-23)
 - **A signed-out device says so.** A device whose sign-in was ended elsewhere lands on the sign-in page with one line, "This device was signed out. Sign in again to continue." (2026-11-23)
 - **Get the prompt back from a failed run.** Open a failed run in Activity and its whole prompt is there, read from PixAI, with a Copy button. (2026-12-23)
-
 - **Open a storyboard in iMovie.** The Loom's Export menu has a new line, Timeline for iMovie. It downloads a zip that opens in iMovie on a Mac as a project: every rendered shot in order, with its trim still adjustable and a marker giving its number, shot code, name and act. The whole clips are inside, numbered the same way, with the music when there is some. (2026-12-26)
 
 ### Fixed
