@@ -368,6 +368,8 @@ selected shot at once, pictures included. You do not need to click a video-type 
   estimate updates by itself.
 - **The Loom does not upload a frame again by itself.** If PixAI refuses a frame, the shot says so
   and nothing more is sent; press Render again once you have dealt with the frame.
+- A Multi-Reference prompt that names a picture the shot doesn't have attached (**@image3** with two
+  pictures) is asked about before anything is sent, free or not. **Generate all** names the shot.
 - The question before a paid render names the engine, and **Generate all** lists the engines
   (with how many shots use each) when they differ. If a shot's engine, channel or helper changes
   after you confirm a batch, that shot is refused rather than sent as something you didn't
@@ -520,7 +522,7 @@ pieces in flight.
 The board **autosaves to the gallery server** (one file per key under `_moonglade/loom/kv/` in your
 library folder), so it survives restarts and follows you between browsers and devices.
 
-**Export ▾** offers three tiers, the editor handoff, plus restore:
+**Export ▾** offers three tiers, two editor handoffs, plus restore:
 
 | Export | What you get |
 |---|---|
@@ -528,6 +530,7 @@ library folder), so it survives restarts and follows you between browsers and de
 | **Lightweight backup `.json`** | the project data only |
 | **Full bundle `.zip`** | that JSON plus every referenced media file (every take's clip, and the music bed) |
 | **Edit decision list `.edl` + `.csv`** | a zip for finishing in Resolve, Premiere or Final Cut |
+| **Timeline for iMovie `.zip`** | the cut as an iMovie project on a Mac, with its clips and music |
 
 Restoring either file **always creates a new storyboard** — your open board is never
 overwritten. Importing a bundle also catalogs any media this machine doesn't already have,
@@ -559,6 +562,32 @@ was referenced from, whether that's a shot's result, one of its frame slots, or 
 Shots with no render are left out, and a comment line in the `.edl` lists them. A clip that isn't
 complete on this machine is not put in the zip; a `MISSING.txt` inside it names what's missing.
 Nothing here renders or reaches PixAI. It is a desktop export — the phone layout doesn't offer it.
+
+### Timeline for iMovie
+
+**Export ▾ → Timeline for iMovie** downloads a zip that iMovie on a Mac opens as a project of its own:
+
+- **the timeline**, an `.fcpxml` file — every rendered shot in board order, from its ★ take, with its
+  trim still adjustable and its crop applied;
+- **a marker on every shot** giving its number, shot code, name and act, such as
+  `04_A04_Night watch · Act 1 — Setup`. A shot you haven't named still has its number and code;
+- **the whole clips**, in a `Clips` folder under those same numbered names;
+- **the music bed** if there is one, at its level, with its fades and its dips under shots that have
+  their own sound.
+
+**To open it:** unzip it and keep the folder together, because the timeline looks for its clips
+beside it. Right-click the `.fcpxml` file, choose **Open With › Other…**, set **Enable** to **All
+Applications** and pick iMovie. Tick **Always Open With** and a double-click works from then on. The
+zip has these steps in it too.
+
+Apple doesn't list iMovie as opening these files, though iMovie 10.4.4 does. If yours won't, import
+the `Clips` folder, choose **View › Sort Clips By › Name**, select them all and drag them to the
+timeline; those are the whole clips, so the trims have to be made again.
+
+Shots with no render are left out. A clip that isn't complete on this machine is left out too, and a
+`MISSING.txt` in the zip names it. The clips are copied as they are: nothing is rendered and nothing
+reaches PixAI. It needs **ffprobe**, which comes with the full ffmpeg download. Like the edit
+decision list, it is a desktop export.
 
 That menu is for project *files*. The top bar's **⇧ Render** is the video: it trims and
 stitches every finished shot into one 720p mp4 via ffmpeg (with progress, and a Stop

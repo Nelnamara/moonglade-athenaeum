@@ -820,7 +820,9 @@ def test_the_recipes_defaults_fill_only_what_the_payload_leaves_out(catalog):
     catalog["open-the-door"] = dict(TEMPLATE, defaults={"seconds": 10, "ratio": None,
                                                         "audio": "none"})
     rv = _video_req(mode="R2V", images=["555"], template=dict(TPL_SPEC)).parameters["referenceVideo"]
-    assert "ratio" not in rv and rv["generateAudio"] is True and rv["audioLanguage"] == "none"
+    # No ratio named by either: V4.2 still carries the site's starting one.
+    assert rv["ratio"] == "adaptive"
+    assert rv["generateAudio"] is True and rv["audioLanguage"] == "none"
     rv = _video_req(mode="R2V", images=["555"], template=dict(TPL_SPEC),
                     audio=False).parameters["referenceVideo"]
     assert rv["generateAudio"] is False, "the owner's switch wins over the recipe's start"

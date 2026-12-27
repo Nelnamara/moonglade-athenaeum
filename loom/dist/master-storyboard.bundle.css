@@ -6571,6 +6571,22 @@ body.mg-moment-up > #root {
 .at-copy.copied {
   color: var(--emerald);
 }
+.at-prompt {
+  color: var(--text);
+  font-size: 11px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 160px;
+  overflow-y: auto;
+  padding: 6px 8px;
+  margin: 2px 0 4px;
+  border-radius: 6px;
+  background: var(--surface0);
+  cursor: text;
+  -webkit-user-select: text;
+  user-select: text;
+}
 #mg-toasts {
   position: fixed;
   right: calc(16px + var(--mg-safe-r,0px));
@@ -6904,6 +6920,8 @@ html.mg-updbanner-on .mgcp-sub-scrim,
 html.mg-updbanner-on .mgcp-sub-host,
 html.mg-updbanner-on .mgcp-pwr-scrim,
 html.mg-updbanner-on .mgcp-pwr-host,
+html.mg-updbanner-on .mgcp-pair-scrim,
+html.mg-updbanner-on .mgcp-pair-host,
 html.mg-updbanner-on .mgct-subscrim,
 html.mg-updbanner-on .mgct-subhost,
 html.mg-updbanner-on .mgclaim-scrim,

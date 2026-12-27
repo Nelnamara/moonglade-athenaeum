@@ -32,6 +32,8 @@ import {
   // ...and the shot's video refs at the drawer bank's size, and the words for the ones its
   // engine can't take (held back, named in the spend asks).
   shotVideoRefs, heldVideoRefsLine,
+  // ...a prompt naming a picture that isn't attached, and how many cards a covered shot takes.
+  missingPicturesLine, coveredLine, cardNeed,
 } from "./src/loom-core.js";
 // The video drawer's own gating rule, roster and labels (issue #90): the host works a shot's
 // mode and duration out on an engine pick with the SAME function the drawer gates with, and
@@ -93,6 +95,7 @@ import {
   cutSegments, bedPlan, bedAutomation, bedDbAt, peaksToBuckets, peakAt, cutStatusLine, unreadableBedsNote,
 } from "./src/loom-bed-core.js";
 import { edlPlan, bedZipName } from "./src/loom-edl-core.js";
+import { timelinePlan } from "./src/loom-timeline-core.js";
 import { shotsFromPictures, hasShotsAct, appendShotsAct, shotsActName, FROM_SELECTION } from "./src/loom-shots-core.js";
 // Session P, Stage B2 (NOTES P7): the cast library -- one account-side value, each storyboard's
 // ticks, and the tick / untick / edit patches. Pure, like the modules above.
@@ -1603,7 +1606,7 @@ function ProjectSwitcher({ api, name, extra }) {
 // existing exportJSON), and Full bundle (.zip -- the same JSON plus the actual referenced
 // media files, for sharing with someone who doesn't share your catalog). Restore accepts
 // either file back; importBackup sniffs which one it got.
-function ExportMenu({ exportAll, exportJSON, exportBundle, importBackup, bundling, openEdl }) {
+function ExportMenu({ exportAll, exportJSON, exportBundle, importBackup, bundling, openEdl, exportTimeline, timelineBusy }) {
   const [open, setOpen] = useState(false);
   // Escape closes it -- same reason as ProjectSwitcher above: this menu reuses .sb-projveil.
   useEffect(() => {
@@ -1635,6 +1638,12 @@ function ExportMenu({ exportAll, exportJSON, exportBundle, importBackup, bundlin
             <button className="sb-exportitem sb-exportedl" onClick={() => { openEdl(); setOpen(false); }}
               title="A CMX3600 edit decision list and a CSV for a desktop editor, with each shot's selected take — previewed first">
               Edit decision list <small>.edl + .csv</small></button>
+          )}
+          {exportTimeline && (
+            <button className="sb-exportitem" disabled={timelineBusy}
+              onClick={() => { exportTimeline(); setOpen(false); }}
+              title="The cut as an iMovie project: every rendered shot in order with its trim and a named marker, the whole clips, and the music">
+              {timelineBusy ? "Building the timeline…" : <>Timeline for iMovie <small>.zip</small></>}</button>
           )}
           <div className="sb-exportdiv" />
           <label className="sb-exportitem" style={{ cursor: "pointer" }}
@@ -1702,7 +1711,7 @@ function LoomV2({ project, setCard, setAssets, entries, durOf, scale, selShot, s
   // the takes strip, the take list and the stale-anchor box call useTakeActions' board edits.
   generateShot, selectTakeOnCard, deleteTakeOnCard, reuseTakeSettings, reanchorShot, keepAnchor, anchorWork,
   // Session P, Stage B1: the EDL panel's opener (P4) and the music bed's board edits (P3).
-  openEdl, bedApi,
+  openEdl, exportTimeline, timelineBusy, bedApi,
   // Session P, Stage B2: the cast library (P7) -- its view and its owner actions.
   castApi,
   // draftCard/draftTarget/draftAttachedInfo used to be LoomV2's own useState triple (a
@@ -1752,7 +1761,8 @@ function LoomV2({ project, setCard, setAssets, entries, durOf, scale, selShot, s
   // docked left (see the .lv-topend comment in the bar).
   const exportMenu = (
     <ExportMenu exportAll={exportAll} exportJSON={exportJSON} exportBundle={exportBundle}
-      bundling={bundling} importBackup={importBackup} openEdl={openEdl} />
+      bundling={bundling} importBackup={importBackup} openEdl={openEdl}
+      exportTimeline={exportTimeline} timelineBusy={timelineBusy} />
   );
   // credits/cards for the inline balance line: re-read on a bind and whenever a spend lands
   const acct = useAccountLine(spendLandedKey(genState, genImgState, genEditState, genRefState, genFixState), String(selShot || ""));
@@ -8944,7 +8954,9 @@ function useGenerationPipeline({ project, projectRef, activeIdRef, setProject, s
     // holds them; the card has no panel to say so, so this ask does -- and asks even on a free
     // quote, the one case it otherwise stays silent (issue #90 review). The drawer's own payload
     // carries no `held`, so its Go's ask is unchanged: its note is on screen.
-    const heldLine = heldVideoRefsLine(p);
+    // A prompt naming a picture that isn't attached is asked about the same way, on both sends
+    // (the drawer's Go too: nothing on its screen says a typed @image3 has no picture).
+    const heldLine = [heldVideoRefsLine(p), missingPicturesLine(p)].filter(Boolean).join("\n\n");
     const held = heldLine ? `\n\n${heldLine}` : "";
     if (pr && !pr.free && pr.cost != null) {
       // Short (a card matched, tickets held < tickets this duration costs -- issue #15)
@@ -8957,7 +8969,7 @@ function useGenerationPipeline({ project, projectRef, activeIdRef, setProject, s
     } else if (!pr || !pr.free) {
       if (!window.confirm(`Couldn't verify this ${shot}'s cost or free-card coverage — it may spend credits.${held}\n\nGenerate anyway?`)) return { go: false };
     } else if (heldLine) {
-      if (!window.confirm(`A free card covers this ${shot}.${held}\n\nGenerate anyway?`)) return { go: false };
+      if (!window.confirm(`${coveredLine(pr, `this ${shot}`)}${held}\n\nGenerate anyway?`)) return { go: false };
     }
     const quote = pr ? { cost: pr.cost == null ? null : pr.cost, free: !!pr.free } : null;
     const expectFree = !!(pr && pr.free);
@@ -10078,12 +10090,16 @@ function useGenerationPipeline({ project, projectRef, activeIdRef, setProject, s
     const heldCodes = todo.filter((e) => heldVideoRefsLine(shotPayload(e))).map((e) => e.code);
     const heldNote = heldCodes.length
       ? `\n${heldCodes.length} shot(s) go out without video references their engine can't take — held back, not sent and not deleted: ${heldCodes.join(", ")}.` : "";
+    const missing = todo.map((e) => [e.code, missingPicturesLine(shotPayload(e))]).filter((x) => x[1]);
+    const missingNote = missing.map(([code, line]) => `\n${code}: ${line}`).join("");
+    // How many cards the covered shots take between them, said when it is more than one each.
+    const cardsUsed = prices.reduce((n, pr, i) => n + (pr && pr.free && !(overflowIndexes || []).includes(i) ? cardNeed(pr) : 0), 0);
     const msg = `Generate ${todo.length} shot(s)?\n\n` +
       (engines ? `${engines}\n` : "") +
-      `${free} covered by free cards\n` +
+      `${free} covered by free cards${cardsUsed > free ? ` (uses ${cardsUsed} cards)` : ""}\n` +
       `≈ ${paid} will spend credits — about ${credits.toLocaleString()} total` +
       (unknown ? `\n${unknown} shot(s)' cost couldn't be verified — they may also spend credits.` : ".") +
-      overflowNote + refusedNote + heldNote +
+      overflowNote + refusedNote + heldNote + missingNote +
       (emptyPromptShots.length ? `\n${emptyPromptShots.length} shot(s) have no prompt text yet: ${emptyPromptShots.map((e) => e.code).join(", ")}` : "");
     if (!window.confirm(msg)) { setBatching(false); return; }
     // Reset ONLY after the confirm is accepted -- resetting before it and leaving batchTally
@@ -10400,10 +10416,36 @@ function useExportPipeline(project, thumbs) {
     finally { setEdlBusy(false); }
   };
 
+  /* THE iMOVIE TIMELINE. The board says what is in the cut (loom-timeline-core.js); the server
+     measures the clips, writes the timeline and zips it with them. Nothing is rendered and
+     nothing reaches PixAI -- a root of loom-no-auto-render.test.js. */
+  const [timelineBusy, setTimelineBusy] = useState(false);
+  const exportTimeline = async () => {
+    const { shots } = timelinePlan(project);
+    if (!shots.length) { alert("No rendered shots to export yet — render one first."); return; }
+    const bed = bedOf(project);
+    setTimelineBusy(true);
+    try {
+      const r = await fetch("/api/loom/export-timeline", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ csrf: await loomCsrf(), name: project.name, shots,
+          ...(bed ? { bed: { file: bed.file, name: bed.name, db: bed.db } } : {}) }) });
+      if (!r.ok) { const d = await r.json().catch(() => ({})); alert("The iMovie timeline didn't export: " + (d.error || r.status)); return; }
+      const missing = Number(r.headers.get("X-Timeline-Missing-Count") || 0);
+      const named = /filename="([^"]+)"/.exec(r.headers.get("Content-Disposition") || "");
+      const url = URL.createObjectURL(await r.blob());
+      const a = document.createElement("a"); a.href = url; a.download = named ? named[1] : "storyboard for iMovie.zip"; a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      if (window.Toast) window.Toast.show(missing
+        ? { kind: "err", sticky: true, title: "Exported, " + missing + " item(s) left out", msg: "The zip's MISSING.txt names them and says why." }
+        : { kind: "ok", sticky: true, title: "Timeline exported", msg: "Unzip it, then right-click the .fcpxml file and open it with iMovie. The steps are in the zip." });
+    } catch (e) { alert("The iMovie timeline didn't export — network error."); }
+    finally { setTimelineBusy(false); }
+  };
+
   return { seq, seqMix, exp, playSequence, exportCut, cancelExport, closeExport, closeSequence,
     exportAll, exportJSON, exportBundle, bundling,
     bundleMissing, closeBundleMissing: () => setBundleMissing(null),
-    edlView, setEdlView, openEdl, closeEdl, exportEdl, edlBusy };
+    edlView, setEdlView, openEdl, closeEdl, exportEdl, edlBusy, exportTimeline, timelineBusy };
 }
 
 /* FRAMES SPLICED BEFORE 3.15.0 (GitHub #62). A frame spliced before 3.15.0 has no thumbnail
@@ -10550,7 +10592,7 @@ export default function App() {
   const { seq, seqMix, exp, playSequence, exportCut, cancelExport, closeExport, closeSequence,
     exportAll, exportJSON, exportBundle, bundling,
     bundleMissing, closeBundleMissing,
-    edlView, setEdlView, openEdl, closeEdl, exportEdl, edlBusy } = useExportPipeline(project, thumbs);
+    edlView, setEdlView, openEdl, closeEdl, exportEdl, edlBusy, exportTimeline, timelineBusy } = useExportPipeline(project, thumbs);
 
   // Import a whole gallery collection as reusable @image references (media_id kept
   // -> free reference at generate time). Tags continue from the current max @imageN.
@@ -10647,7 +10689,7 @@ export default function App() {
           batching={batching} batchGenerate={batchGenerate} batchTally={batchTally}
           addRef={addRef} setRef={setRef} delRef={delRef}
           exportAll={exportAll} exportJSON={exportJSON} exportBundle={exportBundle} bundling={bundling}
-          openEdl={openEdl} bedApi={bedApi}
+          openEdl={openEdl} exportTimeline={exportTimeline} timelineBusy={timelineBusy} bedApi={bedApi}
           importBackup={importBackup} setImportOpen={setImportOpen} copyShot={copyShot} setLook={setLook} setDraft={setDraft} splitShot={splitShot}
           onVideoSubmit={onVideoSubmit} onVideoResult={onVideoResult} onVideoError={onVideoError}
           onVideoSlow={onVideoSlow} onVideoPaused={onVideoPaused} pollShot={pollShot}

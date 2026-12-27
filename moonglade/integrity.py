@@ -895,7 +895,8 @@ def _full_size_url(core, session, row, mid):
     if str(row.get("is_video") or "") == "1":
         url = (_full_meta.media_file_gql(session, mid) or {}).get("fileUrl")
         return (url, "") if url else (None, "no_file")
-    url, info = _media_fetch.resolve_media(session, mid)
+    # ONE attempt, as the whole fix is: the owner is watching this row and can press it again.
+    url, info = _media_fetch.resolve_media(session, mid, retries=0)
     if not url:
         return None, "no_file"
     if (info or {}).get("variant") not in FULL_SIZE_VARIANTS:

@@ -74,8 +74,10 @@ python -m moonglade --workers 8 --page-size 500 # fast full backfill
 - `--update` stops after `--update-grace` consecutive already-on-disk pages (default
   2). It only starts stopping early once one full pass has reached the end of your history,
   so an interrupted first backup resumes all the way instead of quitting at the first gap.
-  To backfill items missing from the **middle** of your history, run **without**
-  `--update` (it only reaches the newest items).
+  Every run ends by going back for any picture your library lists but never received, however
+  old it is, so a brief PixAI error doesn't leave a hole.
+  To pull items from the **middle** of your history that your library doesn't list at all, run
+  **without** `--update` (it only walks the newest items).
 - The progress total comes from your catalog (instant). `--accurate-count` forces a
   full-history API count.
 

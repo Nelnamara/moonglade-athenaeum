@@ -533,6 +533,35 @@ button.mgcp-useraction { margin-left: auto; color: var(--accent); font-size: 11p
 .mgcp-usererr { font-size: 11.5px; color: var(--red); margin-top: 6px; }
 .mgcp-usermsg { font-size: 11.5px; color: var(--emerald); margin-top: 6px; }
 
+/* Remember this device (Remember Device Handoff, sections 2, 3 and 4): the in-page confirm, and
+   the device rows under each user. Ruby is the handoff's rgba(243,139,168,.5) outline = --red. */
+button.mgcp-useraction.ruby { color: var(--red); border: 1px solid rgba(243, 139, 168, .5); border-radius: 9px;
+  padding: 4px 11px; }
+.mgcp-confirm { display: flex; flex-direction: column; gap: 8px; margin: 6px 0 8px; padding: 10px 12px; border-radius: 12px;
+  border: 1px solid var(--surface1); background: #0c0a1c; box-shadow: 0 10px 24px rgba(0, 0, 0, .5);
+  font-size: 11.5px; line-height: 1.5; color: var(--text); }
+.mgcp-confirm-btns { display: flex; gap: 6px; justify-content: flex-end; }
+.mgcp-confirm-btns button { font-family: inherit; font-size: 10.5px; cursor: pointer; padding: 6px 12px; border-radius: 9px;
+  background: none; border: 1px solid var(--surface1); color: var(--subtext); white-space: nowrap; }
+.mgcp-confirm-btns button.ruby { border-color: rgba(243, 139, 168, .5); color: var(--red); }
+.mgcp-confirm-btns button:disabled { opacity: .5; cursor: default; }
+.mgcp-devhead { font-family: ui-monospace, Menlo, monospace; font-size: 9.5px; font-weight: 700; letter-spacing: .14em;
+  color: var(--overlay0); margin: 8px 0 5px; }
+.mgcp-rdevrow { display: flex; align-items: center; gap: 8px; padding: 7px 9px; margin-bottom: 5px; border-radius: 10px;
+  border: 1px solid var(--surface1); font-size: 10.5px; line-height: 1.45; color: var(--text); }
+.mgcp-devmain { flex: 1; min-width: 0; }
+.mgcp-devmeta { display: block; color: var(--subtext); }
+button.mgcp-devrevoke { font-family: inherit; font-size: 10.5px; cursor: pointer; padding: 6px 12px; border-radius: 9px;
+  background: none; border: 1px solid var(--surface1); color: var(--subtext); white-space: nowrap; }
+button.mgcp-devrevoke:hover:not(:disabled) { border-color: var(--accent); }
+button.mgcp-devrevoke:disabled { opacity: .5; cursor: default; }
+.mgcp-devme { font-size: 8.5px; font-weight: 800; padding: 2px 7px; border-radius: 999px; white-space: nowrap;
+  background: rgba(182, 146, 230, .18); color: var(--lavender); }
+/* the phone: rows 52px, Revoke and the confirm buttons 44px */
+.mgcp-rdevrow.phone { min-height: 52px; box-sizing: border-box; }
+.mgcp-rdevrow.phone button.mgcp-devrevoke { min-height: 44px; }
+.mgcp-confirm.phone .mgcp-confirm-btns button { min-height: 44px; }
+
 .mgcp-trashhead { font-size: 12px; color: var(--subtext); margin: 2px 0 12px; }
 .mgcp-trashbar { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
 .mgcp-selectall { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--subtext);
@@ -561,6 +590,45 @@ button.mgcp-useraction { margin-left: auto; color: var(--accent); font-size: 11p
 .mgcp-pwr-scrim { position: fixed; inset: 0; z-index: 430; /* above sub-scrim 422 -- overlays.css ladder */ background: rgba(5,4,13,.7); backdrop-filter: blur(7px); }
 html.mg-noblur .mgcp-pwr-scrim { backdrop-filter: none !important; }
 .mgcp-pwr-host { position: fixed; inset: 0; z-index: 431; /* above its own scrim (430) */ display: grid; place-items: center; padding: 24px; }
+/* Pair a TV (look board 2026-11-23, choice B): a centred sheet over Accounts, a bottom sheet on the phone. */
+button.mgcp-pairbtn { color: var(--subtext); border: 1px solid var(--surface1); border-radius: 9px; padding: 4px 11px; }
+button.mgcp-pairbtn:hover { border-color: var(--accent); }
+button.mgcp-pairbtn + button.mgcp-useraction { margin-left: 0; }
+/* With two buttons on your own row, a narrow phone wraps the row, never a button's words. */
+.mgcp-userrow:has(> button.mgcp-pairbtn) { flex-wrap: wrap; align-items: center; row-gap: 8px; }
+.mgcp-userrow > button.mgcp-pairbtn, .mgcp-userrow > button.mgcp-pairbtn + button.mgcp-useraction { white-space: nowrap; }
+.mgcp-pair-scrim { position: fixed; inset: 0; z-index: 424; background: rgba(5,4,13,.6); }
+.mgcp-pair-host { position: fixed; inset: 0; z-index: 425; display: grid; place-items: center; padding: 20px; pointer-events: none; }
+.mgcp-pair-host.phone { place-items: end center; padding: 0; }
+.mgcp-pair-sheet { pointer-events: auto; width: min(400px, calc(100vw - 40px)); box-sizing: border-box; display: flex; flex-direction: column; gap: 9px;
+  border: 1px solid var(--surface1); border-radius: 14px; background: #0c0a1c; box-shadow: 0 10px 24px rgba(0,0,0,.5);
+  padding: 12px; color: var(--text); animation: cpModalIn .28s cubic-bezier(.2,.9,.24,1) both; }
+.mgcp-pair-sheet.phone { width: 100%; border-radius: 18px 18px 0 0; padding: 14px 14px calc(14px + env(safe-area-inset-bottom, 0px)); }
+.mgcp-pair-tt { font-family: var(--font-hero); font-style: italic; font-size: 18px; }
+.mgcp-pair-dim { font-size: 11.5px; color: var(--overlay0); line-height: 1.45; }
+.mgcp-pair-cells { position: relative; display: flex; gap: 5px; align-items: center; }
+.mgcp-pair-cells i { font-style: normal; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 22px; width: 40px; height: 52px;
+  border-radius: 10px; background: var(--surface0); display: grid; place-items: center; color: var(--text); border: 1px solid var(--surface1); }
+.mgcp-pair-cells i.cur { border-color: var(--lavender); box-shadow: 0 0 0 2px color-mix(in srgb, var(--lavender) 25%, transparent); }
+.mgcp-pair-cells i.e { color: var(--overlay0); }
+.mgcp-pair-cells b { color: var(--overlay0); font-weight: 400; padding: 0 1px; }
+.mgcp-pair-code { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; border: 0; padding: 0; margin: 0; cursor: text;
+  font-size: 16px; /* 16px stops iOS zooming the page on focus */ }
+.mgcp-pair-name { box-sizing: border-box; width: 100%; padding: 8px 10px; border-radius: 9px; border: 1px solid var(--surface1);
+  background: rgba(7,5,16,.9); color: var(--subtext); font-family: inherit; font-size: 12px; outline: none; }
+.mgcp-pair-name:focus { border-color: var(--lavender); }
+.mgcp-pair-ok { font-size: 11.5px; color: var(--emerald); }
+.mgcp-pair-err { font-size: 11.5px; color: var(--peach); }
+.mgcp-pair-note { font-size: 10.5px; line-height: 1.45; color: var(--overlay0); }
+.mgcp-pair-btns { display: flex; gap: 6px; justify-content: flex-end; }
+.mgcp-pair-btns button { font-family: inherit; font-size: 10.5px; cursor: pointer; padding: 6px 12px; border-radius: 9px; white-space: nowrap;
+  background: none; border: 1px solid var(--surface1); color: var(--subtext); }
+.mgcp-pair-btns button.mgcp-pair-go { font-weight: 700; background: var(--lavender); border-color: var(--lavender); color: var(--base, #0c0a1c); }
+.mgcp-pair-btns button:disabled { opacity: .5; cursor: default; }
+.mgcp-pair-sheet.phone .mgcp-pair-btns { flex-direction: column-reverse; }
+.mgcp-pair-sheet.phone .mgcp-pair-btns button, .mgcp-pair-sheet.phone .mgcp-pair-name { min-height: 44px; }
+@media (max-width: 520px) { .mgcp-pair-cells i { width: 34px; height: 46px; font-size: 19px; } }
+html.mg-noblur .mgcp-pair-scrim { backdrop-filter: none !important; }
 .mgcp-pwr-card { width: min(420px, calc(100vw - 48px)); box-sizing: border-box; text-align: center;
   padding: 28px 26px 22px; border-radius: 16px; border: 1px solid rgba(182,146,230,.32);
   background: linear-gradient(120deg, rgba(24,18,54,.96) 0%, rgba(14,11,32,.98) 100%);

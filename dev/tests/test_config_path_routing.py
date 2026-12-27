@@ -20,7 +20,7 @@ import pytest
 from moonglade import backup as core
 from moonglade import paths
 from moonglade import settings as msettings
-from tests.conftest import first_party_sources, login_client
+from tests.conftest import first_party_sources, login_client, with_csrf
 from moonglade import mirror as mirror_mod
 from moonglade import account_api as account_api_mod
 
@@ -70,7 +70,7 @@ def test_the_mirror_toggle_writes_settings_json_never_config_json(routed, tmp_pa
     monkeypatch.setattr(mirror_mod, "_jwt_usable", lambda jwt: True)
     cli = login_client(tmp_path)
     before = routed.read_text(encoding="utf-8")
-    d = cli.post("/api/mirror/enable", json={"enabled": True}).get_json()
+    d = cli.post("/api/mirror/enable", json=with_csrf(cli, {"enabled": True})).get_json()
     assert d == {"enabled": True}
     assert msettings.read()["mirror_to_pixai"] is True and mirror_mod.mirror_enabled() is True
     assert routed.read_text(encoding="utf-8") == before

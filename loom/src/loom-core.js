@@ -892,6 +892,25 @@ export const heldVideoRefsLine = (payload) => {
     + (n === 1 ? " video reference on this shot is" : " video references on this shot are") + " held back, not sent and not deleted.";
 };
 
+// The words for a prompt that names a picture the send does not carry ("@image3" with two
+// attached). A picture's number is its place in payload.images, so any number past the end is a
+// picture PixAI never gets: the prompt was written, or edited by hand, before a picture came off
+// the shot. Multi-Reference only (R2V and V2V, the road @imageN is cited on: a frame mode's
+// pictures are its frames, whatever the prompt calls them), and never beside a template, whose
+// recipe brings its own pictures. "" when every mention has its picture.
+export const missingPicturesLine = (payload) => {
+  const p = payload || {};
+  const mode = String(p.mode || "").toUpperCase();
+  if ((mode !== "R2V" && mode !== "V2V") || p.template) return "";
+  const n = (p.images || []).length;
+  const gone = [...new Set((String(p.prompt || "").match(/@image\d+/g) || []).map((t) => +t.slice(6)))]
+    .filter((k) => k < 1 || k > n).sort((a, b) => a - b).map((k) => "@image" + k);
+  if (!gone.length) return "";
+  const names = gone.length === 1 ? gone[0] : gone.slice(0, -1).join(", ") + " and " + gone[gone.length - 1];
+  return "The prompt mentions " + names + ", but "
+    + (n === 0 ? "no pictures are" : n === 1 ? "only 1 picture is" : "only " + n + " pictures are") + " attached.";
+};
+
 // ---------- cost-to-finish pricing (shared by the toolbar's standing estimate and
 // batchGenerate's own price-confirm dialog) ----------
 
@@ -964,6 +983,13 @@ export const cardHeld = (pr) => {
 export const cardNeed = (pr) => {
   const n = Number(pr && pr.cards_needed);
   return Number.isFinite(n) && n >= 1 ? n : 1;
+};
+
+// The sentence for a job cards DO cover, with how many it takes: a 30s V4.2 Lite video uses six,
+// and "a free card covers this" read as one (owner, 2026-12-23).
+export const coveredLine = (pr, subject = "this") => {
+  const need = cardNeed(pr);
+  return need === 1 ? `A free card covers ${subject}.` : `${need} free cards cover ${subject}.`;
 };
 
 // Template key a free result draws its tickets from: the server's card_template when it

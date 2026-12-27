@@ -796,12 +796,18 @@ VIDEO_REF_CAPS = {m: {"images": 6, "videos": 0, "audios": 3} for m in TSUBAKI_VI
 VIDEO_REF_CAPS.update({m: {"images": 6, "videos": 2, "audios": 2} for m in V42_VIDEO_MODELS})
 
 # referenceVideo.ratio: reference-path only. Tsubaki takes the 9 values of the site's `Qe`;
-# V4.2 offers 7 of them (step 1 2). Omitted (or "adaptive") lets PixAI infer the ratio.
+# V4.2 offers 7 of them (step 1 2). "adaptive" lets PixAI infer the ratio. Tsubaki also takes
+# that as an omitted field; V4.2 is always sent the word (VIDEO_RATIO_ALWAYS_MODELS).
 VIDEO_RATIOS = ("adaptive", "1:1", "2:3", "3:2", "3:4", "4:3", "9:16", "16:9", "21:9")
 VIDEO_MODEL_RATIOS = {m: VIDEO_RATIOS for m in TSUBAKI_VIDEO_MODELS}
 VIDEO_MODEL_RATIOS.update({m: ("adaptive", "21:9", "16:9", "4:3", "1:1", "3:4", "9:16")
                            for m in V42_VIDEO_MODELS})
 VIDEO_RATIO_MODELS = tuple(VIDEO_MODEL_RATIOS)
+# The engines whose reference video always carries a ratio, "adaptive" when none is chosen, as
+# PixAI's site sends it. Observed 2026-12-23: two V4.2 Lite tasks with no ratio were accepted, ran
+# about 7 minutes and failed with no reason; the site's near-identical send with "adaptive"
+# finished, and every finished V4.2 reference video in the owner's library carries a ratio.
+VIDEO_RATIO_ALWAYS_MODELS = V42_VIDEO_MODELS
 
 # i2vPro engines that go out with NO top-level modelId, whatever VIDEO_MODELS knows. No tbkv
 # i2vPro task exists yet, from the site or from this app (PROBE_2026-09-26 V02 and its open
@@ -957,7 +963,8 @@ def build_reference_video_parameters(prompt, image_media_ids=(), *, video_media_
 
     `ratio` is sent only for an engine in VIDEO_MODEL_RATIOS, one of that engine's ratios, and
     omitted when empty or "adaptive" (PixAI's contract: omitted = adaptive = inferred from the
-    references). `recipe_ids` (a template, 5.4) rides P's top level as given; the door holds
+    references) -- except on V4.2, which always carries one, "adaptive" when none is chosen
+    (VIDEO_RATIO_ALWAYS_MODELS). `recipe_ids` (a template, 5.4) rides P's top level as given; the door holds
     the one-recipe rule.
 
     `input_video_durations` is each reference video's length in seconds, in
@@ -989,6 +996,8 @@ def build_reference_video_parameters(prompt, image_media_ids=(), *, video_media_
                              "of {} (nothing was created or charged).".format(r, ", ".join(takes)))
         if r != "adaptive":
             rv["ratio"] = r
+    if "ratio" not in rv and str(model).strip() in VIDEO_RATIO_ALWAYS_MODELS:
+        rv["ratio"] = "adaptive"
     # Audio only for models that take it -- the SAME table the i2v builder gates on, see
     # VIDEO_AUDIO_MODELS. Sending these to a model without audio support comes back as
     # "This image contains sensitive or NSFW content": a CONTENT complaint for an
@@ -1176,7 +1185,7 @@ def build_shot_video_params(mode, prompt, image_ids=(), video_ids=(), audio_ids=
 
     `ratio` (the Generate drawer's aspect-ratio picker) reaches only the referenceVideo road,
     where build_reference_video_parameters sends it for an engine in VIDEO_MODEL_RATIOS and
-    never as "adaptive"; an i2vPro shot has no such field and never carries it. The web road
+    as "adaptive" only on V4.2; an i2vPro shot has no such field and never carries it. The web road
     writes the receipt when it cannot go out (build_request). `recipe_ids` (a template) rides
     only the referenceVideo road; an i2vPro shot asked to carry one is refused."""
     from moonglade.backup import PixAIError

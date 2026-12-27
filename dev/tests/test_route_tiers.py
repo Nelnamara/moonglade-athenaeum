@@ -173,6 +173,9 @@ TIER_SNAPSHOT = [
     "/api/delete-preview [POST] LOCALHOST",
     "/api/delete-tasks [POST] LOCALHOST",
     "/api/detail/<media_id> [GET] LOGIN",
+    # remembered devices and the TV's pairing (2026-11-23)
+    "/api/devices [GET] LOGIN",
+    "/api/devices/revoke [POST] LOGIN",
     "/api/duplicates [GET] LOGIN",
     "/api/duplicates/resolve [POST] LOGIN",
     "/api/duplicates/undo [POST] LOGIN",
@@ -231,6 +234,7 @@ TIER_SNAPSHOT = [
     "/api/loom/export-edl [POST] LOGIN",     # Session P (P4): the editor handoff zip
     "/api/loom/export-file [GET] LOGIN",
     "/api/loom/export-status [GET] LOGIN",
+    "/api/loom/export-timeline [POST] LOGIN",   # the iMovie timeline zip: local clips, never PixAI
     "/api/loom/frame [GET] LOGIN",           # Session P (P9): a local still for the ribbon, no upload
     "/api/loom/frame-thumbs [POST] LOGIN",   # GitHub #62: fills a missing frame thumbnail once, read-only
     "/api/loom/generate [POST] LOGIN",
@@ -248,7 +252,7 @@ TIER_SNAPSHOT = [
     "/api/mirror/connect [POST] LOGIN",
     "/api/mirror/connect-token [POST] LOGIN",
     "/api/mirror/disconnect [POST] LOGIN",
-    "/api/mirror/enable [POST] LOCALHOST",
+    "/api/mirror/enable [POST] LOGIN",
     "/api/mirror/status [GET] LOGIN",
     "/api/model-saved/old [GET] LOGIN",
     "/api/model-saved/remove [POST] LOGIN",
@@ -264,6 +268,9 @@ TIER_SNAPSHOT = [
     "/api/myart/publish [POST] LOGIN",
     "/api/narrator/poke [POST] LOGIN",         # the poke ladder; per-account, server-only state
     "/api/outside/fix [POST] LOCALHOST",       # rewrites this machine's tasks, configs, shortcuts
+    "/api/pair/approve [POST] LOGIN",
+    "/api/pair/poll [GET] PUBLIC",
+    "/api/pair/start [POST] PUBLIC",
     "/api/palettes/presets [GET] LOGIN",
     "/api/panel/cancel [POST] LOCALHOST",
     "/api/panel/run [POST] LOGIN",
@@ -319,6 +326,7 @@ TIER_SNAPSHOT = [
     "/api/suggest-prompt [GET] LOGIN",
     "/api/tag-suggest [GET] LOGIN",
     "/api/task-params/<task_id> [GET] LOGIN",
+    "/api/task-prompt/<task_id> [GET] LOGIN",
     "/api/task-status [GET] LOGIN",
     "/api/train/advanced/<task_id> [GET] LOGIN",
     "/api/train/advanced/<task_id>/caption [POST] LOGIN",
@@ -401,6 +409,11 @@ PUBLIC_EXPECTED_STATUS = {
     # This PC's certificate authority: public by nature (every handshake hands it out), fetched
     # by a device before it signs in. No HTTPS in a test app, so it 404s -- never a redirect.
     ("moonglade_ca_certificate", "GET"): {404},
+    # The TV's pairing (2026-11-23): a TV has no account until someone approves it. Another
+    # device is refused over plain HTTP (403, a sentence, never a redirect); this PC's loopback
+    # gets a code (start) or "expired" for a pairing that does not exist (poll).
+    ("api_pair_start", "POST"): {200, 403},
+    ("api_pair_poll", "GET"): {200, 403},
 }
 
 # A few routes only reach a meaningful decision with a meaningful payload.

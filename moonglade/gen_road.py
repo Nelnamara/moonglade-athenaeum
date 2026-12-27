@@ -1460,7 +1460,7 @@ def build_request(payload, *, mode=None, user=None, is_member=None, resolve=None
         # that takes one (VIDEO_MODEL_RATIOS: Tsubaki's nine, V4.2's seven) -- keyed on the ROAD,
         # not the shot mode, since an FLF with one frame goes out as a reference video (spend
         # review N6). Asked for anywhere else it is dropped with a receipt; the drawer never
-        # asks there. "adaptive" is PixAI's default and is never sent, so it needs no receipt.
+        # asks there. "adaptive" is PixAI's default (the builder adds it for V4.2), so it needs no receipt.
         ratio = str(p.get("ratio") or "").strip()
         # A template's recipe may name the form's starting ratio and audio (`defaults`, C5):
         # used only when the payload leaves the field out -- the owner's own choice wins, and

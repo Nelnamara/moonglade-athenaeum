@@ -23,7 +23,7 @@ from moonglade import backup as core
 from moonglade import gallery as g
 from moonglade import paths
 from moonglade import settings
-from tests.conftest import login_client
+from tests.conftest import login_client, with_csrf
 from moonglade import mirror as mirror_mod
 from moonglade import branding as branding_mod
 
@@ -206,9 +206,9 @@ def test_the_bonjour_chip_writes_settings(tmp_path, cli):
 
 def test_the_mirror_switch_writes_settings(tmp_path, cli, monkeypatch):
     monkeypatch.setattr(mirror_mod, "_jwt_usable", lambda jwt: True)
-    assert cli.post("/api/mirror/enable", json={"enabled": True}).get_json() == {"enabled": True}
+    assert cli.post("/api/mirror/enable", json=with_csrf(cli, {"enabled": True})).get_json() == {"enabled": True}
     assert mirror_mod.mirror_enabled() is True
-    assert cli.post("/api/mirror/enable", json={"enabled": False}).get_json() == \
+    assert cli.post("/api/mirror/enable", json=with_csrf(cli, {"enabled": False})).get_json() == \
         {"enabled": False}
     assert mirror_mod.mirror_enabled() is False
     _config_untouched(tmp_path, cli)

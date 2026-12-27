@@ -16,18 +16,31 @@ git tags. Full prose notes for tagged versions live on
 
 ## [Unreleased]
 
+## [3.24.0] - 2026-12-26 — Far Afield
+
 ### Changed
 - **Video and reference video now go to PixAI's current routes.** Both used to use PixAI's older route, which is gone; there is no fallback to it and no setting to go back. A video is still sent once, never retried, and a refusal never spends. (2026-12-11)
 - **Video quality opens on your saved choice.** The Video drawer opens on the Basic or Professional you last picked, and on V4.2 and V4.2 Lite it opens on Basic when you have not picked one. (2026-12-11)
 - **The Loom no longer re-uploads a frame by itself.** When PixAI refuses a frame, the shot says so and nothing more is sent; it used to quietly upload the frame again and send a second time. (2026-12-11)
+- **The Mirror to PixAI switch works from your home network.** It used to work only on the computer Moonglade runs on; now any signed-in device at home can turn it on or off, as it can already connect and disconnect. While it's off, the tile says whether you're connected instead of always "Not connected". (2026-12-25)
 
 ### Added
 - **Moonglade starts on a Mac with a double-click.** `Moonglade.command` finds Python, sets Moonglade up the first time without touching your Mac's own Python, and opens it in your browser. It keeps running when you close the window. (2026-12-11)
 - **V4.2 and V4.2 Lite video engines.** Both appear in the Video drawer and the Loom's Video tab. (2026-12-11)
 - **A Length slider for video.** V4.2 takes 5 to 30 seconds, V4.0 and Tsubaki 5 to 15, and V3.0 Lite 5 or 10. On V4.2 the clips you attach count against the 30 seconds: a template's own clip counts too. A length that does not fit is shortened to fit before anything is priced or sent, and the send's receipt says so; the command line refuses it instead. (2026-12-11)
 - **Video templates.** A shelf of PixAI's video templates in the Video drawer and the Loom: pick one, add your picture and send. The price shown is for exactly what is sent. (2026-12-11)
+- **Remember this device.** Under Sign in, "Remember this device…" opens one box: tick it and that browser stays signed in for 90 days instead of 30. It is off every time the page opens, and it should never be ticked on a shared or borrowed device. Each remembered device is listed under its account in Control Panel › Accounts with when it signed in, when it was last seen and when it runs out, and Revoke signs it out at once. Log Out on it forgets it; sign out all devices, a password change and removing the account end it too. (2026-11-23)
+- **Pairing a TV.** A TV app can now pair with Moonglade: it shows a six-character code, and you type it under Control Panel › Accounts › Pair a TV… on your phone or PC. The TV can then browse the library and rate pictures, nothing more. It talks to Moonglade only over https://, is listed with the remembered devices, and Revoke ends it. (2026-11-23)
+- **The LAN card's QR shows whenever this PC has a home-network address**, not only while its name is broadcast, with the address under it. It carries only the address. (2026-11-23)
+- **A signed-out device says so.** A device whose sign-in was ended elsewhere lands on the sign-in page with one line, "This device was signed out. Sign in again to continue." (2026-11-23)
+- **Get the prompt back from a failed run.** Open a failed run in Activity and its whole prompt is there, read from PixAI, with a Copy button. (2026-12-23)
+- **Open a storyboard in iMovie.** The Loom's Export menu has a new line, Timeline for iMovie. It downloads a zip that opens in iMovie on a Mac as a project: every rendered shot in order, with its trim still adjustable and a marker giving its number, shot code, name and act. The whole clips are inside, numbered the same way, with the music when there is some. (2026-12-26)
 
 ### Fixed
+- **V4.2 videos made from reference images now name their shape.** With the shape on Auto, Moonglade sent PixAI nothing where PixAI's own site sends "adaptive". (2026-12-23)
+- **The Loom says when a prompt names a picture that isn't attached.** A prompt with @image3 and two pictures used to go out without a word; now it asks first, and Generate all names the shot. (2026-12-23)
+- **A free video says how many cards it uses.** The engine cards, the Loom's questions and Generate all give the number, where they used to say "a free card" for a video that takes six. (2026-12-23)
+- **A brief PixAI error no longer leaves a picture out of your library.** Sync asked for each picture once, so an error at that moment left it out, and later Syncs stopped before they reached it again. Now it asks up to three times, and every Sync ends by going back for any picture it still doesn't have, however old. (2026-12-25)
 - **On a Mac, Moonglade no longer collides with AirPlay.** It uses port 5057 there, because macOS keeps 5000 for AirPlay Receiver. A port you saved yourself is kept. When a port is taken, the message now says how to find out why on your own system. (2026-12-11)
 - **A library folder copied from Windows no longer opens an empty library.** On a Mac or Linux, Moonglade stops and names the folder instead. (2026-12-11)
 - **The launcher's messages show on a Mac**, in a message box as on Windows, and it offers to install missing packages there too. (2026-12-11)
@@ -36,6 +49,7 @@ git tags. Full prose notes for tagged versions live on
 - **Reloading the page no longer loses track of a running generation.** The gallery picks unfinished pictures and videos back up when it loads, so they reach your library when PixAI finishes them. Before, one could arrive minutes late. (2026-12-11)
 - **The Generate drawer asks less of your graphics chip while its settings are open.** It no longer blurs a page that is already blurred behind it. This may stop the gallery flickering now and then on a Mac. (2026-12-11)
 - **"Fix" on a broken file says it started when it did.** On a fast computer it could say it hadn't, after finishing. (2026-12-11)
+- **A HEAD request can no longer change a setting.** A handful of routes that answer both reading and saving took the save path for any request that wasn't a read, HEAD included, and a HEAD request was checked at the reading level. A signed-in device on the network could set the library folder that way, which is meant for this PC only. Those routes now save only on a real save request, and HEAD is checked exactly like the read it stands for. (2026-11-23)
 
 ## [3.23.0] - 2026-11-22 — Load-Bearing
 

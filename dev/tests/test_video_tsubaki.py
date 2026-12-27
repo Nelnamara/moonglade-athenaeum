@@ -180,6 +180,19 @@ def test_ratio_is_sent_for_tbkv_on_the_reference_path():
     assert _rv(model="tbkv1.0", ratio="3:2")["ratio"] == "3:2"
 
 
+def test_v42_always_carries_a_ratio_as_the_site_does():
+    """2026-12-23: V4.2 Lite tasks sent with no ratio ran and failed; the site sends "adaptive"."""
+    for m in ("v4.2", "v4.2.1"):
+        for asked, sent in (("", "adaptive"), ("adaptive", "adaptive"), ("16:9", "16:9")):
+            p = gen_params_mod.build_shot_video_params("R2V", "x", ["1"], model=m, duration=30,
+                                                       ratio=asked)
+            assert p["referenceVideo"]["ratio"] == sent
+            assert gen_params_mod.flatten_refvideo(p)["ratio"] == sent
+    for m in ("v4.0.1",):
+        p = gen_params_mod.build_shot_video_params("R2V", "x", ["1"], model=m, duration=5)
+        assert "ratio" not in p["referenceVideo"]
+
+
 def test_ratio_is_omitted_when_empty_or_adaptive():
     assert "ratio" not in _rv(ratio="")
     assert "ratio" not in _rv(ratio="adaptive")

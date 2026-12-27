@@ -19,14 +19,11 @@ CHANGELOG and the open issues on 2026-11-12.
 
 ## Now — active
 
-- **The rulings the security review left open** (owner, 2026-11-22): how long a remembered device
-  stays signed in, whether it may spend, and the QR's hold. They unblock remember-this-device, the
-  QR change and the Apple TV client's pairing (below).
 - **A look board for PixAI's new site areas** (owner, 2026-11-22): everything the new Library,
   comics, creator series, OC maker and agent areas offer, and where each idea would sit in
   Moonglade, for his pick. Nothing is built from it before that pick.
 
-What shipped is in `CHANGELOG.md` (latest: 3.23.0 — Load-Bearing, 2026-11-22).
+What shipped is in `CHANGELOG.md` (latest: 3.24.0 — Far Afield, 2026-12-26).
 
 ---
 
@@ -43,17 +40,6 @@ why this section exists.
 ## Next — ready to build, nothing waiting
 
 In the recommended order.
-
-- **3.24: V4.2 video and video templates** (the 2026-12-11 site check). PixAI added V4.2 and V4.2
-  Lite (up to 30 seconds, 480P to 1080P, picture, video and audio references together), a Basic /
-  Professional quality setting that changes the price, any whole number of seconds for every video
-  model, and video templates applied as recipes. Moonglade gets all of it on the PC, the Loom, the
-  phone and the command line: the model list read from PixAI instead of kept by hand (so V3.0, V3.0
-  Flash and V2.7 leave the pickers as they left PixAI's), the free-card lines matching PixAI's new
-  card rules, and the templates. Order: read PixAI's shapes (free), a look board for the new controls
-  and where templates sit, a design note and an independent review (a spend path), the build, test
-  videos only on the owner's per-run OK, his walk. Detail in the private repo's
-  `scopes/SCOPE_2026-12-11_v42-video.md`.
 
 - **3.22: Moonglade on PixAI's new site** (the 2026-11-18 site check). PixAI rebuilt its site in
   November. In one release: (1) generating, editing and the AI Tools move to the way PixAI's own site
@@ -131,11 +117,6 @@ Each is a decision only the owner can make; most carry a recommendation.
   animations off. Keep it, shorten it, or skip it for reduced-motion users (a timing change on a
   designed surface).
 
-- **QR connect without the security review.** Show the QR whenever a LAN address exists (not only
-  while broadcasting), with the address as text under it and a short wiki paragraph. No credential
-  and no new control are involved, so the scope recommends lifting the review's hold for this part
-  alone.
-
 - **An expiry rule for upgrade fallbacks.** Code that reads older versions' files (and the 3.20 move's
   migrations, which must outlive 3.21 because an install can skip 3.20) needs a removal rule: N
   releases after it lands, or tied to the oldest version still allowed to update straight to current.
@@ -211,12 +192,11 @@ A visible change gets a design or workshop step first.
 
 ## Waiting on something outside
 
-- **Remember this device** (opt-in longer LAN session, designed as Session V): waits on the security
-  review's rulings (lifetime, whether a remembered device may spend). The "Log Out signs out only this
-  device" half shipped in 3.16.0.
 - **Apple TV client** — a native tvOS viewer in its own repo (Nelnamara/moonglade-tv); scope and plan
   in moonglade-internal/scopes (SCOPE_2026-10-26_apple-tv-client.md, PLAN_2026-10-26_apple-tv.md). The
-  server half of pairing waits on the app security review with Session V. Since the review's fixes
+  server half of pairing (S1) shipped on the server: the pair routes, the TV's device record and its
+  bearer token, view-and-rate only (CHANGELOG). The TV side waits on its own lanes; on the bearer
+  path it sends no CSRF token and reads no prefs GET. Since the review's fixes
   (2026-11-19) the server answers every LAN client over HTTPS only, under its own certificate
   authority: the TV client must browse `_https._tcp` (not `_http._tcp`) and pin the server's CA
   fingerprint (the LAN card shows it; the leaf is re-issued when the address changes) before

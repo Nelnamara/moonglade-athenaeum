@@ -118,6 +118,8 @@ describe("the price line and the card line", () => {
   test("the card line: covered (emerald), short, never, paid, or not known yet", () => {
     const at = (answer, d = 5) => [{ d, answer }];
     assert.deepEqual(coverLine("v4.0.1", at({ free: true }), 5), { text: "Your free card covers this", ok: true });
+    assert.deepEqual(coverLine("v4.2.1", at({ free: true, cards_needed: 6 }, 30), 30), { text: "6 of your free cards cover this", ok: true });
+    assert.deepEqual(coverLine("v4.2.1", at({ free: true, cards_needed: 1 }), 5), { text: "Your free card covers this", ok: true });
     assert.deepEqual(coverLine("v4.0.1", at({ free: false, cost: 1, card_short: true }), 5), { text: "Your cards don't cover this length", ok: false });
     assert.deepEqual(coverLine("v4.0.1", at({ free: false, cost: 1 }), 5), { text: "No free card covers this", ok: false });
     assert.deepEqual(coverLine("v2.7", at({ free: true }), 5), { text: "Never card-covered", ok: false }, "a no-card engine says so whatever comes back");

@@ -35,7 +35,7 @@ QUICK START
   python -m moonglade --max 40           # small test first
 """
 
-__version__ = "3.23.0"
+__version__ = "3.24.0"
 
 import argparse
 import base64
@@ -1546,7 +1546,7 @@ def main():
                      help="--reference-video output aspect ratio, on the engines that take one "
                           "(Tsubaki tbkv1.0 / tbkv1.0.1: all nine; V4.2 v4.2 / v4.2.1: seven): one of "
                           + ", ".join(_gen_params.VIDEO_RATIOS)
-                          + ". Default/adaptive = omitted, PixAI infers it from the references")
+                          + ". Default/adaptive = PixAI infers it from the references")
     # --enhance / --src / --filter-id / --strength are gone -- see build_filter_parameters'
     # former neighbourhood above for both measurements. Art filters run in the browser now
     # (static/mg-art-filters.js, the gallery's Edit > Enhance tab): free, offline, no submit.

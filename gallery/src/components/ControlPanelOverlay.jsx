@@ -8,6 +8,7 @@ import RolesSection from "./BrandRoles.jsx";
 import RolesPhone from "./BrandRolesPhone.jsx";
 import MarkAnimated from "./MarkAnimated.jsx";
 import useScrollLock from "../hooks/useScrollLock.js";
+import useIsMobile from "../hooks/useIsMobile.js";
 import AccountSubOverlay from "./AccountSubOverlay.jsx";
 import BonjourCard from "./BonjourCard.jsx";
 import { isBlurOff, setBlurOff, applyBlurClass } from "../lib/blurPref.js";
@@ -166,9 +167,9 @@ function ledgerResult(j) {
    Disconnect (2026-11-19, app security review finding 7): a text control in the session block,
    on the home network (the route is LOGIN plus a home-network check, the reach of Connect from PixAI), shown while a sign-in is stored.
    It deletes the stored sign-in, stops its renewal and turns the switch off. */
-const PC_ONLY_SWITCH = "Turn the mirror on or off on the PC Moonglade runs on.";
+const HOME_ONLY_SWITCH = "Turn the mirror on or off from your home network.";
 
-function MirrorTile({ isLocal, csrf, homeNet }) {
+function MirrorTile({ csrf, homeNet }) {
   const [st, setSt] = useState(null);      // {enabled, connected, days_left} — null until loaded
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
@@ -200,16 +201,17 @@ function MirrorTile({ isLocal, csrf, homeNet }) {
   }, []);
   const toggle = async () => {
     if (!st || busy) return;
-    // Arming writes the PC's own settings, so the server takes it from the PC only. Say that
-    // here instead of sending a press that comes back as a bare "localhost-only" (2026-11-19 walk).
-    if (!isLocal) { setMsg(PC_ONLY_SWITCH); return; }
+    // The server takes the switch from the home network only, the reach of Connect from PixAI
+    // and Disconnect (2026-12-25; it was the server's own machine only, which a NAS has no
+    // browser on). Say so here instead of sending a press that is refused.
+    if (!homeNet) { setMsg(HOME_ONLY_SWITCH); return; }
     const want = !st.enabled;
     if (want && !st.connected) {            // never enable the credential switch with no session
       setMsg("Connect a session first (the Connect from PixAI bookmark below), then turn this on.");
       return;
     }
     setBusy(true); setMsg("");
-    const d = await apiPost("/api/mirror/enable", { enabled: want });
+    const d = await apiPost("/api/mirror/enable", { csrf: csrf || "", enabled: want });
     setBusy(false);
     if (d && d.error) { setMsg(errLine(d.error)); return; }
     await refresh();                        // reflect the real persisted flag
@@ -258,7 +260,13 @@ function MirrorTile({ isLocal, csrf, homeNet }) {
   const C = 163.4;  // 2*pi*26
   let ringMod, sessionSub;
   if (!st) { ringMod = "off"; sessionSub = "…"; }
-  else if (!armed) { ringMod = "off"; sessionSub = "Not connected — Connect to arm the tier."; }
+  else if (!armed) {
+    // Off says which of the two is missing: a sign-in, or only the switch.
+    ringMod = "off";
+    sessionSub = !st.connected ? "Not connected — Connect to arm the tier."
+      : expired ? "Session expired — reconnect, then turn the switch on."
+      : "Connected — " + daysLeft + ". Turn the switch on to arm the tier.";
+  }
   else if (expired) { ringMod = "expired"; sessionSub = "Session expired — reconnect to keep tools live."; }
   else if (renewal === "failed") { ringMod = "low"; sessionSub = "Couldn't renew — " + daysLeft + ". Retrying."; }
   else if (renewal === "paused") { ringMod = "low"; sessionSub = "Renewal is paused while READ_ONLY is on — " + daysLeft + "."; }
@@ -280,7 +288,7 @@ function MirrorTile({ isLocal, csrf, homeNet }) {
               data-tip={statusTip} role="note" aria-label={(armed ? "Armed · tier live. " : "Off · tier hidden. ") + statusTip}>{armed ? "Armed · tier live" : "Off · tier hidden"}</div>
           </div>
           <button type="button" className={"mgbr-pill" + (armed ? " on" : "")} onClick={toggle}
-            disabled={busy || !st} title={isLocal ? "Arm or disarm the mirror" : PC_ONLY_SWITCH} aria-pressed={armed}><i /></button>
+            disabled={busy || !st} title={homeNet ? "Arm or disarm the mirror" : HOME_ONLY_SWITCH} aria-pressed={armed}><i /></button>
         </div>
 
         <div className="mgbr-ringrow">
@@ -1092,7 +1100,7 @@ export default function ControlPanelOverlay({ onClose, boot, account, tabRequest
                       <button type="button" className="mgcp-smallchip">Open…</button>
                     </div>
 
-                    <MirrorTile isLocal={isLocal} csrf={summary.csrf} homeNet={!!summary.home_network} />
+                    <MirrorTile csrf={summary.csrf} homeNet={!!summary.home_network} />
 
                     <div className="mgcp-tile mgcp-tile3">
                       <div className="mgcp-mkick">Catalog &amp; files</div>
@@ -2030,8 +2038,159 @@ export function BrandingTab({ summary, onSaved, isLocal, skins, activeSkin, onPi
   );
 }
 
+/* Remember this device (Remember Device Handoff, sections 2-4). Times arrive as epoch seconds. */
+function devDate(t) {
+  return new Date(t * 1000).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+}
+// Coarse "seen": never an exact time, never an IP.
+function devSeen(t) {
+  const s = Math.max(0, Date.now() / 1000 - t);
+  if (s < 90) return "just now";
+  if (s < 3600) return Math.round(s / 60) + " min ago";
+  if (s < 86400) { const h = Math.round(s / 3600); return h + (h === 1 ? " hour ago" : " hours ago"); }
+  const days = Math.floor(s / 86400);
+  return days === 1 ? "yesterday" : days + " days ago";
+}
+
+/* One in-page confirm (R13) -- never window.confirm. Ruby action, Cancel beside it. */
+function ConfirmBox({ text, action, busy, phone, onCancel, onGo }) {
+  return (
+    <div className={"mgcp-confirm" + (phone ? " phone" : "")} role="alertdialog">
+      <div>{text}</div>
+      <div className="mgcp-confirm-btns">
+        <button type="button" onClick={onCancel} disabled={busy}>Cancel</button>
+        <button type="button" className="ruby" onClick={onGo} disabled={busy}>{busy ? "Working…" : action}</button>
+      </div>
+    </div>
+  );
+}
+
+/* The user's remembered devices (V3a): label, "signed in · seen · until", Revoke or "this device". */
+function DeviceRows({ user, devices, phone, busyId, onRevoke }) {
+  if (!devices || !devices.length) return null;
+  return (
+    <>
+      <div className="mgcp-devhead">{user.toUpperCase()} · {devices.length} REMEMBERED</div>
+      {devices.map((dv) => (
+        <div key={dv.id} className={"mgcp-rdevrow" + (phone ? " phone" : "")}>
+          <div className="mgcp-devmain">
+            {dv.kind === "tv"
+              ? ((dv.label || "Apple TV") + (/apple tv/i.test(dv.label || "") ? "" : " · Apple TV"))
+              : (dv.label || "Browser")}
+            <span className="mgcp-devmeta">
+              {(dv.kind === "tv" ? "paired " : "signed in ") + devDate(dv.created) + " · seen " + devSeen(dv.last_seen) + " · until " + devDate(dv.expires)}
+            </span>
+          </div>
+          {dv.this_device ? (
+            <span className="mgcp-devme">this device</span>
+          ) : (
+            <button type="button" className="mgcp-devrevoke" disabled={busyId === dv.id}
+              onClick={() => onRevoke(dv.id)}>Revoke</button>
+          )}
+        </div>
+      ))}
+    </>
+  );
+}
+
+/* Pair a TV (look board 2026-11-23, choice B): ONE real input holds the code; the six cells are
+   drawn from its value (typing, paste, backspace and screen readers all stay native). */
+const PAIR_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+const cleanPairCode = (s) =>
+  String(s || "").toUpperCase().split("").filter((c) => PAIR_ALPHABET.includes(c)).join("").slice(0, 6);
+
+function PairSheet({ phone, csrf, onClose, onPaired }) {
+  const [code, setCode] = useState("");
+  const [label, setLabel] = useState("Apple TV");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const [done, setDone] = useState("");
+  const [focused, setFocused] = useState(true);
+  const codeRef = useRef(null);
+  useEffect(() => { if (codeRef.current) codeRef.current.focus(); }, []);
+  useEffect(() => {
+    const k = (e) => { if (e.key === "Escape") { e.stopPropagation(); onClose(); } };
+    document.addEventListener("keydown", k, true);
+    return () => document.removeEventListener("keydown", k, true);
+  }, [onClose]);
+  const ready = code.length === 6 && !busy && !done;
+  const pair = async () => {
+    if (!ready) return;
+    setBusy(true); setErr("");
+    let d;
+    try {
+      d = await apiPost("/api/pair/approve", { code, label: label.trim() || "Apple TV", csrf: csrf || "" });
+    } catch { d = { error: "Couldn't reach the server. Try again." }; }
+    setBusy(false);
+    if (!d || d.error || !d.ok) { setErr((d && d.error) || "Couldn't pair. Try again."); return; }
+    setDone(d.label || label);
+    onPaired();
+  };
+  const cur = Math.min(code.length, 5);
+  const cell = (i) => (
+    <i key={i} className={(code[i] ? "" : "e") + (focused && !done && i === cur ? " cur" : "")}>{code[i] || "·"}</i>
+  );
+  return (
+    <>
+      <div className="mgcp-pair-scrim" onClick={onClose} />
+      <div className={"mgcp-pair-host" + (phone ? " phone" : "")}>
+        <div className={"mgcp-pair-sheet" + (phone ? " phone" : "")} role="dialog" aria-label="Pair a TV">
+          <div className="mgcp-pair-tt">Pair a TV</div>
+          <div className="mgcp-pair-dim">Type the code the TV shows. It continues on its own.</div>
+          <div className="mgcp-pair-cells">
+            {[0, 1, 2].map(cell)}<b>{"–"}</b>{[3, 4, 5].map(cell)}
+            <input ref={codeRef} className="mgcp-pair-code" value={code} aria-label="Code from the TV"
+              autoCapitalize="characters" autoComplete="off" autoCorrect="off" spellCheck={false}
+              inputMode="text" maxLength={14} disabled={!!done}
+              onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
+              onChange={(e) => setCode(cleanPairCode(e.target.value))}
+              onKeyDown={(e) => { if (e.key === "Enter") pair(); }} />
+          </div>
+          <input className="mgcp-pair-name" value={label} maxLength={40} aria-label="Name for the TV"
+            disabled={!!done} onChange={(e) => setLabel(e.target.value)}
+            onKeyDown={(e) => { if (e.key === "Enter") pair(); }} />
+          {err && <div className="mgcp-pair-err" role="alert">{err}</div>}
+          {done && (
+            <div className="mgcp-pair-ok" role="status">
+              {"✓ Paired “" + done + "”. The TV continues on its own."}
+            </div>
+          )}
+          {done && (
+            <div className="mgcp-pair-note">
+              The TV can show pictures and take your star ratings. It can't spend, delete or open
+              your messages. Revoke ends it, and the TV asks to pair again.
+            </div>
+          )}
+          <div className="mgcp-pair-btns">
+            {done ? (
+              <button type="button" className="mgcp-pair-go" onClick={onClose}>Done</button>
+            ) : (
+              <>
+                <button type="button" className="mgcp-pair-cancel" onClick={onClose} disabled={busy}>Cancel</button>
+                <button type="button" className="mgcp-pair-go" onClick={pair} disabled={!ready}>
+                  {busy ? "Pairing…" : "Pair"}
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+      </div>
+    </>
+  );
+}
+
 export function UsersSubOverlay({ summary, isLocal, onClose, onChanged }) {
+  const phone = useIsMobile();
+  const [pairOpen, setPairOpen] = useState(false);
   const [users, setUsers] = useState(summary.web_users || []);
+  // Remembered devices by user. Fail-soft: a server without the route (or a failed read) shows none.
+  const [devices, setDevices] = useState({});
+  const [devBusy, setDevBusy] = useState(null);
+  // A refusal from a row's own action (Revoke, another account's Sign out everywhere), shown on
+  // that user's row: {user, msg}. The password line below is for the password form only.
+  const [rowErr, setRowErr] = useState(null);
+  // The one pending in-page confirm: {kind: "everywhere" | "password" | "remove", user}.
+  const [pending, setPending] = useState(null);
   const [newUser, setNewUser] = useState("");
   const [newPass, setNewPass] = useState("");
   const [newConfirm, setNewConfirm] = useState("");
@@ -2058,6 +2217,28 @@ export function UsersSubOverlay({ summary, isLocal, onClose, onChanged }) {
     } catch { /* keep showing the last-known list */ }
   };
 
+  const loadDevices = async () => {
+    try {
+      const d = await apiGet("/api/devices");
+      if (d && !d.error && Array.isArray(d.users)) {
+        const m = {};
+        d.users.forEach((x) => { m[x.user] = x.devices || []; });
+        setDevices(m);
+      }
+    } catch { /* fail-soft: no device rows */ }
+  };
+  useEffect(() => { loadDevices(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Revoke ends that record at once, no confirm (signing in again is the undo).
+  const revokeDevice = async (user, id) => {
+    if (devBusy) return;
+    setDevBusy(id); setRowErr(null);
+    const d = await apiPost("/api/devices/revoke", { id, csrf: summary.csrf || "" });
+    setDevBusy(null);
+    if (d && d.error) { setRowErr({ user, msg: errLine(d.error) }); return; }
+    loadDevices();
+  };
+
   const addUser = async () => {
     if (addBusy) return;
     setAddBusy(true); setAddErr("");
@@ -2075,30 +2256,42 @@ export function UsersSubOverlay({ summary, isLocal, onClose, onChanged }) {
     setRemoveBusy(username); setRemoveErr("");
     const d = await apiPost("/api/users/remove", { username, csrf: summary.csrf });
     setRemoveBusy(null);
+    setPending(null);
     if (d.error) { setRemoveErr(d.error); return; }
-    refresh(); onChanged();
+    refresh(); onChanged(); loadDevices();
   };
 
   const changePassword = async (username) => {
     if (pwBusy || !pwNew) return;
+    setPending(null);
     setPwBusy(true); setPwMsg("");
     const body = { username, new_password: pwNew, csrf: summary.csrf };
     if (username === summary.current_username) body.current_password = pwCurrent;
     const d = await apiPost("/api/users/password", body);
     setPwBusy(false);
     setPwMsg(d.error ? errLine(d.error) : "✓ password changed");
-    if (!d.error) { setPwNew(""); setPwCurrent(""); }
+    if (!d.error) { setPwNew(""); setPwCurrent(""); loadDevices(); }
   };
 
   /* Sign out all devices (2026-11-19, app security review finding 6): the route Log Out already
      uses, with scope "everywhere" -- every cookie for this account stops working, this one
      included, so it ends like Log Out does: caches purged, then the sign-in page. */
   const [allOutBusy, setAllOutBusy] = useState(false);
-  const signOutEverywhere = async () => {
+  const signOutEverywhere = async (username) => {
     if (allOutBusy) return;
     setAllOutBusy(true);
-    const d = await apiPost("/api/logout", { csrf: summary.csrf || "", scope: "everywhere" });
-    if (d && d.error) { setAllOutBusy(false); setPwMsg(errLine(d.error)); return; }
+    const other = username && username !== summary.current_username;
+    if (other) setRowErr(null);
+    const d = await apiPost("/api/logout", {
+      csrf: summary.csrf || "", scope: "everywhere", ...(other ? { username } : {}),
+    });
+    if (d && d.error) {
+      setAllOutBusy(false); setPending(null);
+      if (other) setRowErr({ user: username, msg: errLine(d.error) });
+      else setPwMsg(errLine(d.error));
+      return;
+    }
+    if (other) { setAllOutBusy(false); setPending(null); loadDevices(); return; }   // someone else's: this device stays
     const go = () => { window.location.href = "/login"; };
     if ("caches" in window) {
       caches.keys().then((ks) => Promise.all(ks.map((k) => caches.delete(k)))).catch(() => {}).then(go);
@@ -2135,10 +2328,15 @@ export function UsersSubOverlay({ summary, isLocal, onClose, onChanged }) {
                 <b>{u.username}</b>
                 {u.username === summary.current_username && <span>(you)</span>}
                 {u.username === summary.current_username && (
-                  <button type="button" className="mgcp-useraction" disabled={allOutBusy}
-                    title="Signs this account out on every device, this one included"
-                    onClick={signOutEverywhere}>
-                    {allOutBusy ? "signing out…" : "sign out all devices"}
+                  <button type="button" className="mgcp-useraction mgcp-pairbtn" onClick={() => setPairOpen(true)}>
+                    Pair a TV…
+                  </button>
+                )}
+                {(u.username === summary.current_username || isLocal) && (
+                  <button type="button" className="mgcp-useraction ruby" disabled={allOutBusy}
+                    title="Signs this account out on every device"
+                    onClick={() => setPending({ kind: "everywhere", user: u.username })}>
+                    {allOutBusy ? "signing out…" : "Sign out everywhere"}
                   </button>
                 )}
                 {u.username !== summary.current_username && (
@@ -2150,12 +2348,28 @@ export function UsersSubOverlay({ summary, isLocal, onClose, onChanged }) {
                       </button>
                     )}
                     <button type="button" className="mgcp-useraction" disabled={removeBusy === u.username}
-                      onClick={() => removeUser(u.username)}>
+                      onClick={() => setPending({ kind: "remove", user: u.username })}>
                       {removeBusy === u.username ? "removing…" : "remove"}
                     </button>
                   </>
                 )}
               </div>
+              {pending && pending.user === u.username && pending.kind === "everywhere" && (
+                <ConfirmBox phone={phone} busy={allOutBusy} action="Sign out everywhere"
+                  text={"Sign out on every device? Every browser and phone signed in as " + u.username +
+                    ", including remembered ones, will need to sign in again."}
+                  onCancel={() => setPending(null)} onGo={() => signOutEverywhere(u.username)} />
+              )}
+              {pending && pending.user === u.username && pending.kind === "remove" && (
+                <ConfirmBox phone={phone} busy={removeBusy === u.username} action="Remove account"
+                  text="Removing this account signs it out everywhere."
+                  onCancel={() => setPending(null)} onGo={() => removeUser(u.username)} />
+              )}
+              {rowErr && rowErr.user === u.username && (
+                <div className="mgcp-usererr" role="alert"><MsgLine m={rowErr.msg} /></div>
+              )}
+              <DeviceRows user={u.username} devices={devices[u.username]} phone={phone}
+                busyId={devBusy} onRevoke={(id) => revokeDevice(u.username, id)} />
               {resetTarget === u.username && (
                 <div className="mgcp-userform" style={{ marginTop: -2, marginBottom: 6 }}>
                   <input className="mgcp-userinput" type="password" placeholder={"new password for " + u.username}
@@ -2174,8 +2388,14 @@ export function UsersSubOverlay({ summary, isLocal, onClose, onChanged }) {
               value={pwCurrent} onChange={(e) => setPwCurrent(e.target.value)} />
             <input className="mgcp-userinput" type="password" placeholder="new password"
               value={pwNew} onChange={(e) => setPwNew(e.target.value)} />
-            <button type="button" className="mgcp-chip" onClick={() => changePassword(summary.current_username)} disabled={pwBusy}>Change…</button>
+            <button type="button" className="mgcp-chip" disabled={pwBusy || !pwNew}
+              onClick={() => setPending({ kind: "password", user: summary.current_username })}>Change…</button>
           </div>
+          {pending && pending.kind === "password" && (
+            <ConfirmBox phone={phone} busy={pwBusy} action="Change password"
+              text="Changing your password signs out every other device, including remembered ones."
+              onCancel={() => setPending(null)} onGo={() => changePassword(summary.current_username)} />
+          )}
           {pwMsg && <div className={lineIsErr(pwMsg) ? "mgcp-usererr" : "mgcp-usermsg"}><MsgLine m={pwMsg} /></div>}
           <div className="mgcp-mkick" style={{ marginTop: 14 }}>Add user</div>
           <div className="mgcp-userform">
@@ -2188,6 +2408,9 @@ export function UsersSubOverlay({ summary, isLocal, onClose, onChanged }) {
           {addErr && <div className="mgcp-usererr">{addErr}</div>}
         </div>
       </div>
+      {pairOpen && (
+        <PairSheet phone={phone} csrf={summary.csrf} onClose={() => setPairOpen(false)} onPaired={loadDevices} />
+      )}
     </>
   );
 }

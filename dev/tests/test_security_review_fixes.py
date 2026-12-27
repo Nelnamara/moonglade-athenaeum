@@ -618,6 +618,7 @@ def test_every_secret_write_restricts_the_file(tmp_path, monkeypatch):
 def test_the_startup_sweep_names_every_secret_file(tmp_path):
     names = [os.path.basename(str(p)) for p in secure_files.secret_files()]
     assert names == ["config.json", moonglade_paths.MIRROR_SESSION_NAME,
+                     moonglade_paths.REMEMBERED_DEVICES_NAME,
                      moonglade_paths.TLS_KEY_NAME, moonglade_paths.TLS_CA_KEY_NAME]
     src = open(g.__file__, encoding="utf-8").read()
     main_src = src[src.index("\ndef main():"):]
@@ -696,8 +697,11 @@ def test_sign_out_all_devices_is_a_text_button_in_the_accounts_window():
            / "ControlPanelOverlay.jsx").read_text(encoding="utf-8")
     body = src[src.index("export function UsersSubOverlay"):]
     body = body[:body.index("\nexport function", 10)]
-    assert 'scope: "everywhere"' in body and "sign out all devices" in body
-    assert 'className="mgcp-useraction"' in body
+    # Session V handoff §2 (2026-11-23): the words are "Sign out everywhere", ruby outline, and it
+    # confirms once before anything is sent.
+    assert 'scope: "everywhere"' in body and "Sign out everywhere" in body
+    assert 'className="mgcp-useraction ruby"' in body
+    assert 'action="Sign out everywhere"' in body
 
 
 # ---------------------------------------------------------------------------
@@ -739,6 +743,41 @@ def test_disconnect_needs_the_token_and_the_home_network(tmp_path):
                  environ_base={"REMOTE_ADDR": "10.0.0.68"})
     assert r.get_json() == {"ok": True, "enabled": False}
     assert not p.exists()
+
+
+def test_the_switch_needs_the_token_and_the_home_network(tmp_path, monkeypatch):
+    """The owner's ruling, 2026-12-25: the switch has the reach of Connect from PixAI and
+    Disconnect. It was the server's own machine only, so on his NAS, which has no browser, a
+    connected mirror could never be turned on."""
+    from moonglade import settings as settings_mod
+    _stored_sign_in(tmp_path)
+    monkeypatch.setattr(mirror_mod, "_jwt_usable", lambda jwt: True)
+    cli = login_client(tmp_path)
+    home, away = {"REMOTE_ADDR": "10.0.0.68"}, {"REMOTE_ADDR": "8.8.8.8"}
+    on = with_csrf(cli, {"enabled": True})
+
+    assert cli.post("/api/mirror/enable", json={"enabled": True},
+                    environ_base=home).status_code == 400
+    r = cli.post("/api/mirror/enable", json=on, environ_base=away)
+    assert r.status_code == 403 and r.get_json()["error"] == mirror_mod.SWITCH_NOT_HOME
+    assert settings_mod.mirror_to_pixai() is False, "a refused press must change nothing"
+
+    assert cli.post("/api/mirror/enable", json=on,
+                    environ_base=home).get_json() == {"enabled": True}
+    assert settings_mod.mirror_to_pixai() is True
+    r = cli.post("/api/mirror/enable", json=dict(on, enabled=False), environ_base=away)
+    assert r.status_code == 403 and settings_mod.mirror_to_pixai() is True
+    assert cli.post("/api/mirror/enable", json=dict(on, enabled=False),
+                    environ_base=home).get_json() == {"enabled": False}
+    assert settings_mod.mirror_to_pixai() is False
+
+
+def test_the_switch_is_refused_to_a_signed_out_device(tmp_path):
+    from moonglade import settings as settings_mod
+    app = create_app(tmp_path)
+    r = app.test_client().post("/api/mirror/enable", json={"enabled": True},
+                               environ_base={"REMOTE_ADDR": "10.0.0.68"})
+    assert r.status_code in (302, 401, 403) and settings_mod.mirror_to_pixai() is False
 
 
 def test_the_panel_summary_says_whether_the_viewer_is_on_the_home_network(tmp_path):

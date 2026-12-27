@@ -22,7 +22,7 @@ from moonglade import settings as _settings
 
 
 def register(app, ctx):
-    from moonglade.web_tiers import LOCALHOST, LOGIN, tier
+    from moonglade.web_tiers import LOGIN, tier
     # -- bound from ctx (split_move) --
     MIRROR_CONNECT_PAGE = ctx.MIRROR_CONNECT_PAGE
     _check_csrf = ctx._check_csrf
@@ -52,14 +52,22 @@ def register(app, ctx):
                         "renewal": _mirror.mirror_renewal_status()})
 
     @app.route("/api/mirror/enable", methods=["POST"])
-    @tier(LOCALHOST)
+    @tier(LOGIN)
     def api_mirror_enable():
         """Set the "Mirror to PixAI website" switch (settings.json's mirror_to_pixai).
-        LOCALHOST-ONLY: it decides which credential rides the owner's every generation, so it
-        is in the same trust class as /api/setup/save-key and /api/branding/shortcut -- a
-        logged-in LAN session must not be able to flip the owner's every generation onto the
-        browser JWT. settings.json is written whole under its own lock (moonglade.settings)."""
-        want = bool((request.get_json(silent=True) or {}).get("enabled"))
+        LOGIN tier, a client on this machine or a private home network
+        (mirror.home_network_address) and the session's CSRF token: the same reach as Connect
+        from PixAI and Disconnect, by the owner's ruling of 2026-12-25. It was LOCALHOST-only,
+        which left it out of reach on a server with no browser of its own (his NAS), while a
+        device that could not flip it could already store or forget the sign-in it uses. Body
+        {csrf, enabled}. settings.json is written whole under its own lock
+        (moonglade.settings)."""
+        if not _mirror.home_network_address(request.remote_addr):
+            return jsonify({"error": _mirror.SWITCH_NOT_HOME}), 403
+        body = request.get_json(silent=True) or {}
+        if not isinstance(body, dict) or not _check_csrf(body):
+            return jsonify({"error": "Your session expired. Reload the page and try again."}), 400
+        want = bool(body.get("enabled"))
         # [MAJOR] Only ARM (true-write) when a usable browser JWT actually exists: arming the
         # mirror with no live session lets every Bridge/enhance submit hit the mirror-ON gate,
         # fail make_mirror_session(), and refuse -- an armed toggle that can run nothing. The

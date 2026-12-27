@@ -342,7 +342,7 @@ def test_every_new_post_refuses_without_the_csrf_token(rig):
 
 
 _NEW_FUNCS = ("api_loom_bed_upload", "api_loom_bed_get", "api_loom_beds_unused", "api_loom_beds_sweep",
-              "api_loom_export_edl", "api_loom_prompts", "_loom_bed_path", "_loom_store_bed",
+              "api_loom_export_edl", "api_loom_export_timeline", "_loom_zip_answer", "api_loom_prompts", "_loom_bed_path", "_loom_store_bed",
               "_loom_account_projects", "_loom_unused_beds", "_loom_complete_clip", "_loom_beds_dir",
               # Stage B2 (P9): the continuity ribbon's frame route and its cache sweep
               "loom_frame", "_loom_frame_sweep")
